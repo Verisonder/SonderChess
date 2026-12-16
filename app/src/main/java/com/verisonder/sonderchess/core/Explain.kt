@@ -42,7 +42,8 @@ object Explain {
                         "$you left a piece hanging on purpose. The engine agrees: it holds."
                     }
                 Label.Great -> "The only move that keeps the edge. Everything else is worse."
-                Label.Tricky -> "A sneaky one: something looks free to take, but taking it would backfire."
+                Label.Tricky ->
+                    "Not the best move, but a sneaky one: it sets a trap (a piece to grab, a fork or a mate threat) that is easy to miss."
                 Label.Best, Label.Excellent, Label.Good -> goodLine(mr, before, after, m, you, your, piece, captured)
                 Label.Inaccuracy, Label.Mistake, Label.Blunder -> badLine(mr, after, you, your)
                 Label.Miss -> "${mr.bestSan ?: "Another move"} would have punished the last move. That chance is gone now."

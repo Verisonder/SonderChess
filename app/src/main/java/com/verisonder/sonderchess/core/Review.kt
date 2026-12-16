@@ -303,13 +303,11 @@ object Classifier {
             if (label != Label.Book) {
                 if (loss <= 0.08 && sac && wa >= 0.5 && wb < 0.95) {
                     label = Label.Brilliant
-                } else if (loss <= 0.05 &&
-                    sac &&
-                    hangAfter > hangBefore &&
-                    Math.abs(before[m.from]) != Piece.KING &&
-                    !after.inCheck()
+                } else if ((label == Label.Good || label == Label.Inaccuracy) &&
+                    trickyMove(before, after, m, sac, bestMove, game.moves.getOrNull(i - 1))
                 ) {
-                    // Not a brilliant sacrifice (already winning, or not enough in it), but the bait is real.
+                    // Not the best, but it sets a real trap: a sacrifice, a fork or a mate threat
+                    // the best move doesn't make.
                     label = Label.Tricky
                 } else if (label == Label.Best &&
                     i >= 1 &&
@@ -351,4 +349,59 @@ object Classifier {
         }
         return Review(game, out, scores, acc(true), acc(false), opening?.second, opening?.first)
     }
+}
+
+/** Kinds of trap a move sets: 1 a piece offered, 2 a fork, 4 a mate threat. */
+internal fun trapKinds(
+    before: Position,
+    after: Position,
+    m: Move,
+    sac: Boolean,
+): Int {
+    val me = before.white
+    var k = if (sac) 1 else 0
+    val mover = Math.abs(after[m.to])
+    if (mover != 0 && mover != Piece.KING) {
+        val mv = Piece.value(mover)
+        var hits = 0
+        for (t in 0 until 64) {
+            val p = after[t]
+            if (p == 0 || (p > 0) == me) continue
+            val a = Math.abs(p)
+            if (a == Piece.PAWN || !after.attackers(t, me).contains(m.to)) continue
+            if (a == Piece.KING || Piece.value(a) > mv || after.attackers(t, !me).isEmpty()) hits++
+        }
+        if (hits >= 2 && !after.attacked(m.to, !me)) k = k or 2
+    }
+    if (!after.inCheck() && !after.isCheckmate()) {
+        val t = after.passTurn()
+        if (t.legalMoves().any { t.play(it).isCheckmate() } && before.legalMoves().none { before.play(it).isCheckmate() }) k = k or 4
+    }
+    return k
+}
+
+/**
+ * A Good move or Inaccuracy that sets a trap the best move doesn't: a sacrifice, a fork or a
+ * mate threat. Retreats and recaptures don't count.
+ */
+internal fun trickyMove(
+    before: Position,
+    after: Position,
+    m: Move,
+    sac: Boolean,
+    best: Move?,
+    last: Move?,
+): Boolean {
+    val me = before.white
+    val type = Math.abs(before[m.from])
+    if (type == Piece.KING || after.isCheckmate()) return false
+    val capture = before.isCapture(m)
+    if (capture && last != null && last.to == m.to) return false
+    if (!capture && type != Piece.PAWN && (if (me) rankOf(m.to) < rankOf(m.from) else rankOf(m.to) > rankOf(m.from))) return false
+    val kinds = trapKinds(before, after, m, sac)
+    if (kinds == 0) return false
+    if (best == null || !before.legalMoves().contains(best)) return true
+    val ba = before.play(best)
+    val bestSac = !ba.isCheckmate() && ba.hanging(me) >= 2 && ba.hanging(me) > before.passTurn().hanging(me)
+    return trapKinds(before, ba, best, bestSac) and kinds == 0
 }
