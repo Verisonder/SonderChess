@@ -27,10 +27,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +51,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.verisonder.sonderchess.BuildConfig
+import com.verisonder.sonderchess.data.Release
+import com.verisonder.sonderchess.data.Updater
 import kotlinx.coroutines.launch
 
 /** The three pages with the bar along the bottom. */
@@ -368,6 +372,7 @@ fun MoreScreen() {
                 }
             }
             Section("About")
+            UpdateRow()
             MoreRow(6, "Source code", "github.com/Verisonder/SonderChess") {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Verisonder/SonderChess")))
             }
@@ -415,5 +420,78 @@ private fun MoreRow(
         }
         Spacer(Modifier.width(8.dp))
         Text("›", style = body(22, color = C.dim))
+    }
+}
+
+/** Where the update check stands. */
+private sealed interface Update {
+    data object Checking : Update
+
+    data object Current : Update
+
+    data class Available(
+        val release: Release,
+    ) : Update
+
+    data class Downloading(
+        val release: Release,
+        val progress: Float,
+    ) : Update
+
+    data class Failed(
+        val message: String,
+    ) : Update
+}
+
+/** Checks GitHub for a newer SonderChess when More opens; a tap downloads and installs it. */
+@Composable
+private fun UpdateRow() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var state by remember { mutableStateOf<Update>(Update.Checking) }
+
+    fun check() {
+        state = Update.Checking
+        scope.launch {
+            state =
+                try {
+                    Updater.newer(BuildConfig.VERSION_NAME)?.let { Update.Available(it) } ?: Update.Current
+                } catch (e: Exception) {
+                    Update.Failed("Couldn't check. Tap to try again.")
+                }
+        }
+    }
+    LaunchedEffect(Unit) { check() }
+
+    val (title, detail) =
+        when (val s = state) {
+            Update.Checking -> "Updates" to "Checking for a newer version…"
+            Update.Current -> "Updates" to "You have the latest version. Tap to check again."
+            is Update.Available -> "Update to ${s.release.version}" to "Tap to download and install"
+            is Update.Downloading -> "Update to ${s.release.version}" to "Downloading… ${(s.progress * 100).toInt()}%"
+            is Update.Failed -> "Updates" to s.message
+        }
+    MoreRow(7, title, detail, danger = state is Update.Failed) {
+        when (val s = state) {
+            Update.Current, is Update.Failed -> check()
+            is Update.Available -> {
+                if (!Updater.canInstall(context)) {
+                    // Android asks once for permission to install apps from SonderChess.
+                    Updater.askToInstall(context)
+                    return@MoreRow
+                }
+                state = Update.Downloading(s.release, 0f)
+                scope.launch {
+                    try {
+                        val apk = Updater.download(context, s.release) { p -> state = Update.Downloading(s.release, p) }
+                        state = Update.Available(s.release)
+                        Updater.install(context, apk)
+                    } catch (e: Exception) {
+                        state = Update.Failed("The download failed. Tap to try again.")
+                    }
+                }
+            }
+            else -> Unit
+        }
     }
 }
