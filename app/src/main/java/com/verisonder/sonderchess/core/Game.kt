@@ -5,6 +5,8 @@ data class Game(
     val headers: Map<String, String>,
     val startFen: String,
     val moves: List<Move>,
+    /** Seconds left on the mover's clock after each move (empty, or null where unknown). */
+    val clocks: List<Double?> = emptyList(),
 ) {
     val white: String get() = headers["White"] ?: "White"
     val black: String get() = headers["Black"] ?: "Black"
@@ -20,6 +22,24 @@ data class Game(
             out.add(p)
         }
         return out
+    }
+
+    /** Starting time and increment in seconds, from the TimeControl header ("600", "180+2"); null for daily games. */
+    fun timeControl(): Pair<Int, Int>? {
+        val tc = headers["TimeControl"] ?: return null
+        val m = Regex("""^(\d+)(?:\+(\d+))?$""").find(tc.trim()) ?: return null
+        return m.groupValues[1].toInt() to (m.groupValues[2].toIntOrNull() ?: 0)
+    }
+
+    /** Seconds each move took, from the clocks; null where it can't be told. */
+    fun spent(): List<Double?> {
+        if (clocks.size != moves.size) return List(moves.size) { null }
+        val tc = timeControl()
+        return moves.indices.map { i ->
+            val before = if (i >= 2) clocks[i - 2] else tc?.first?.toDouble()
+            val after = clocks[i]
+            if (before == null || after == null) null else (before - after + (tc?.second ?: 0)).coerceAtLeast(0.0)
+        }
     }
 
     fun sans(): List<String> {
@@ -44,10 +64,12 @@ data class Game(
             val p = ps[i]
             if (p.white) {
                 sb.append(p.fullmove).append(". ")
-            } else if (i == 0) {
+            } else if (i == 0 || clocks.getOrNull(i - 1) != null) {
+                // After a {clock} note, Black's move gets its number again ("1... e5").
                 sb.append(p.fullmove).append("... ")
             }
             sb.append(sans[i]).append(' ')
+            clocks.getOrNull(i)?.let { sb.append("{[%clk ").append(Clock.pgn(it)).append("]} ") }
         }
         sb.append(result)
         return sb.toString()
@@ -119,7 +141,8 @@ object Pgn {
             p = p.play(m)
         }
         require(moves.isNotEmpty()) { "No moves found" }
-        return Game(headers, startFen, moves)
+        val clk = clocks(text).map { Clock.seconds(it) }
+        return Game(headers, startFen, moves, if (clk.size == moves.size && clk.any { it != null }) clk else emptyList())
     }
 
     /** Drops (variations), which may nest. */
@@ -177,4 +200,45 @@ object Pgn {
     fun looksLikePgn(text: String) =
         text.contains(Regex("""\[\s*(Event|White|Black)\s+"""")) ||
             text.contains(Regex("""(^|\s)1\.\s*[a-hNBRQKO]"""))
+}
+
+/** Clock times: "0:09:55.4" ↔ seconds, and how they're shown. */
+object Clock {
+    fun seconds(c: String?): Double? {
+        if (c == null) return null
+        val parts = c.split(':')
+        var t = 0.0
+        for (part in parts) t = t * 60 + (part.toDoubleOrNull() ?: return null)
+        return t
+    }
+
+    /** For PGN: "0:09:55.4". */
+    fun pgn(s: Double): String {
+        val tenths = Math.round(s * 10).toInt()
+        val h = tenths / 36000
+        val m = tenths / 600 % 60
+        val sec = tenths / 10 % 60
+        return String.format(java.util.Locale.US, "%d:%02d:%02d.%d", h, m, sec, tenths % 10)
+    }
+
+    /** On screen: "9:55", "1:02:03", or "0:08.4" under 20 seconds. */
+    fun show(s: Double): String {
+        val whole = s.toInt()
+        val h = whole / 3600
+        val m = whole / 60 % 60
+        val sec = whole % 60
+        return when {
+            h > 0 -> "%d:%02d:%02d".format(h, m, sec)
+            s < 20 -> "%d:%02d.%d".format(m, sec, ((s - whole) * 10).toInt())
+            else -> "%d:%02d".format(m, sec)
+        }
+    }
+
+    /** How long a move took: "0.4s", "12s", "1m 05s". */
+    fun spent(s: Double): String =
+        when {
+            s < 10 -> String.format(java.util.Locale.US, "%.1fs", s)
+            s < 60 -> "${s.toInt()}s"
+            else -> "%dm %02ds".format(s.toInt() / 60, s.toInt() % 60)
+        }
 }

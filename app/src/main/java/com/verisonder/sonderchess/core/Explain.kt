@@ -14,6 +14,8 @@ object Explain {
         review: Review,
         index: Int,
         mine: Boolean,
+        /** Seconds the move took, when the game had clocks. */
+        spent: Double? = null,
     ): Words {
         val mr = review.moves[index]
         val ps = review.game.positions()
@@ -44,7 +46,7 @@ object Explain {
                 Label.Inaccuracy, Label.Mistake, Label.Blunder -> badLine(mr, after, you, your)
                 Label.Miss -> "${mr.bestSan ?: "Another move"} would have punished the last move. That chance is gone now."
             }
-        return Words(headline, line)
+        return Words(headline, line + timeNote(mr, spent, you))
     }
 
     private fun goodLine(
@@ -86,6 +88,25 @@ object Explain {
             hang >= 3 -> "It leaves $your ${hangingName(after, mr.white)} open to capture. $better"
             mr.label == Label.Inaccuracy -> "Not terrible, but it lets the advantage slip a little. $better"
             else -> "This hands the other side a big edge. $better"
+        }
+    }
+
+    /**
+     * A word about the clock: a bad move played fast deserved a longer look; a great or
+     * brilliant one found with time to think gets the credit. Empty when there's nothing to say.
+     */
+    private fun timeNote(
+        mr: MoveReview,
+        spent: Double?,
+        you: String,
+    ): String {
+        if (spent == null) return ""
+        val took = Clock.spent(spent)
+        return when {
+            mr.label in setOf(Label.Mistake, Label.Miss, Label.Blunder) && spent < 5.0 ->
+                " Played in $took: this one needed a longer think."
+            mr.label in setOf(Label.Brilliant, Label.Great) && spent >= 20.0 -> " $you took $took and found it."
+            else -> ""
         }
     }
 

@@ -116,6 +116,13 @@ object ChessCom {
         headers["White"] = white.name
         headers["Black"] = black.name
         if (!headers.containsKey("Result")) headers["Result"] = "*"
-        return FetchedGame(Game(headers, start, moves), white, black, ref.id, ref.kind)
+        // Clock left after each move, in tenths of a second ("5990,5976,…"), when the game has one.
+        val stamps =
+            g
+                .optString("moveTimestamps")
+                .split(',')
+                .mapNotNull { it.trim().toIntOrNull() }
+        val clocks = if (stamps.size == moves.size) stamps.map { it / 10.0 } else emptyList()
+        return FetchedGame(Game(headers, start, moves, clocks), white, black, ref.id, ref.kind)
     }
 }

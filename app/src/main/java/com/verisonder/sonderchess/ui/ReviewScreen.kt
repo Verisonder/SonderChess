@@ -52,10 +52,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.verisonder.sonderchess.core.Clock
 import com.verisonder.sonderchess.core.EngineLine
 import com.verisonder.sonderchess.core.Explain
 import com.verisonder.sonderchess.core.Label
 import com.verisonder.sonderchess.core.Move
+import com.verisonder.sonderchess.core.Piece
 import com.verisonder.sonderchess.core.Position
 import com.verisonder.sonderchess.core.PositionEval
 import com.verisonder.sonderchess.engine.Stockfish
@@ -76,6 +78,7 @@ fun ReviewScreen(
 ) {
     val r = o.review
     val positions = remember(o) { r.game.positions() }
+    val spent = remember(o) { r.game.spent() }
     var ply by rememberSaveable(o.saved.id) { mutableStateOf(startPly) }
     var showBest by remember { mutableStateOf(false) }
     var arrows by rememberSaveable { mutableStateOf(AppModel.showArrows) }
@@ -320,11 +323,14 @@ fun ReviewScreen(
                         when {
                             k.side > 0 -> SideBubble(o, explore.take(k.side), gamePos, sideEvals)
                             k.explain >= 0 -> ExplainBubble(ref, explainStep, r.evals[k.ply + 1])
-                            else -> BubbleBody(o, positions, k.ply, k.best)
+                            else -> BubbleBody(o, positions, k.ply, k.best, spent)
                         }
                     }
                 }
             }
+            // Both players around the board: what each has taken, and the clocks at this move.
+            val topWhite = flipped
+            ReviewPlayer(o, topWhite, shownPos, positions[0], ply, spent)
             // Board with the eval bar.
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val boardSize = maxWidth - 18.dp
@@ -345,7 +351,7 @@ fun ReviewScreen(
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            ReviewPlayer(o, !topWhite, shownPos, positions[0], ply, spent)
             Box(Modifier.background(if (backgroundIsDark) Color.Transparent else C.bg.copy(alpha = 0.88f))) {
                 MoveStrip(o, ply, onPick = { go(it) })
             }
@@ -597,6 +603,7 @@ private fun BubbleBody(
     positions: List<Position>,
     p: Int,
     best: Boolean,
+    spent: List<Double?>,
 ) {
     val r = o.review
     val mr = if (p >= 0) r.moves[p] else null
@@ -612,7 +619,7 @@ private fun BubbleBody(
         if (best) {
             Explain.Words("${mr.bestSan} is best", "This is what the engine would have played.")
         } else {
-            Explain.move(r, p, mr.white == o.saved.meWhite)
+            Explain.move(r, p, mr.white == o.saved.meWhite, spent.getOrNull(p))
         }
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -749,4 +756,94 @@ private fun BulbIcon(size: androidx.compose.ui.unit.Dp) {
         drawLine(Color(0xFF8A8783), Offset(9.5f * u, 18.6f * u), Offset(14.5f * u, 18.6f * u), 2f * u, StrokeCap.Round)
         drawLine(Color(0xFF8A8783), Offset(10.5f * u, 21.2f * u), Offset(13.5f * u, 21.2f * u), 2f * u, StrokeCap.Round)
     }
+}
+
+/**
+ * One player beside the board: picture, name and rating, the pieces they have taken so far
+ * (with the material lead), and their clock after their latest move up to [ply], with how
+ * long that move took.
+ */
+@Composable
+private fun ReviewPlayer(
+    o: Opened,
+    white: Boolean,
+    pos: Position,
+    start: Position,
+    ply: Int,
+    spent: List<Double?>,
+) {
+    val g = o.review.game
+    val p = if (white) o.saved.white else o.saved.black
+    // Their latest move up to here.
+    val startWhite = start.white
+    var mine = ply
+    while (mine >= 0 && ((mine % 2 == 0) == startWhite) != white) mine--
+    val clock =
+        when {
+            g.clocks.isEmpty() -> null
+            mine >= 0 -> g.clocks.getOrNull(mine)
+            else -> g.timeControl()?.first?.toDouble()
+        }
+    val took = if (mine >= 0 && mine == ply) spent.getOrNull(mine) else null
+    // Pieces of the other side that are gone from the board: the ones this player took.
+    val taken = IntArray(7)
+    for (t in Piece.PAWN..Piece.QUEEN) taken[t] = (count(start, !white, t) - count(pos, !white, t)).coerceAtLeast(0)
+    val lead = pos.material(white) - pos.material(!white)
+    val painters = piecePainters()
+    Row(
+        Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Avatar(p.name, white, 30.dp, p.avatar)
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                p.name + (p.rating?.let { " ($it)" } ?: ""),
+                style = body(13, FontWeight.Bold),
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                for (t in Piece.PAWN..Piece.QUEEN) {
+                    if (taken[t] == 0) continue
+                    // Same pieces overlap, like a small stack.
+                    Box(Modifier.width((10 + 6 * taken[t]).dp).height(16.dp)) {
+                        for (k in 0 until taken[t]) {
+                            val painter = painters[(if (white) -t else t) + 6] ?: continue
+                            androidx.compose.foundation.Image(
+                                painter,
+                                contentDescription = null,
+                                modifier = Modifier.padding(start = (6 * k).dp).size(16.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(2.dp))
+                }
+                if (lead > 0) Text("+$lead", style = body(11, FontWeight.Bold, C.dim))
+            }
+        }
+        if (took != null) {
+            Text(Clock.spent(took), style = body(12, FontWeight.Medium, C.faint))
+            Spacer(Modifier.width(8.dp))
+        }
+        if (clock != null) {
+            val moving = pos.white == white
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (moving) Color(0xFFE6E6E6) else C.panel2)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) { Text(Clock.show(clock), style = body(15, FontWeight.Bold, if (moving) C.bubbleText else C.dim)) }
+        }
+    }
+}
+
+private fun count(
+    p: Position,
+    white: Boolean,
+    type: Int,
+): Int {
+    var n = 0
+    for (s in 0 until 64) if (p[s] == (if (white) type else -type)) n++
+    return n
 }
