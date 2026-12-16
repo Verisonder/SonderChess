@@ -125,6 +125,128 @@ object Explain {
         return rankOf(m.from) == home && before.fullmove <= 15
     }
 
+    /** What punishes a bad move, step by step: [summary] first, then one sentence per move of [moves]. */
+    data class Refutation(
+        val moves: List<Move>,
+        val summary: String,
+        val steps: List<String>,
+    )
+
+    /**
+     * Turns the engine's line after a bad move into plain words. [start] is the position right
+     * after the bad move; [uci] the engine's line from there. Keeps the part that matters: up
+     * to the last capture, check or mate within the first eight moves (at least two).
+     */
+    fun refutation(
+        start: Position,
+        uci: List<String>,
+    ): Refutation? {
+        val all = ArrayList<Move>()
+        val ps = arrayListOf(start)
+        for (u in uci.take(8)) {
+            val m = runCatching { Move.fromUci(u) }.getOrNull() ?: break
+            val p = ps.last()
+            if (!p.legalMoves().contains(m)) break
+            all.add(m)
+            ps.add(p.play(m))
+            if (ps.last().isCheckmate()) break
+        }
+        if (all.isEmpty()) return null
+        // Where the action ends: the last capture, check or promotion.
+        var keep = 0
+        for (i in all.indices) {
+            val p = ps[i]
+            val m = all[i]
+            if (p.isCapture(m) || ps[i + 1].inCheck() || m.promo != Piece.NONE) keep = i + 1
+        }
+        val n = keep.coerceAtLeast(minOf(2, all.size))
+        val moves = all.take(n)
+        val gainer = start.white
+        val end = ps[n]
+        val side = { w: Boolean -> if (w) "White" else "Black" }
+        val steps =
+            moves.indices.map { i ->
+                val p = ps[i]
+                val m = moves[i]
+                stepLine(p, m, ps[i + 1], side(p.white))
+            }
+        val net = (end.material(gainer) - end.material(!gainer)) - (start.material(gainer) - start.material(!gainer))
+        // The biggest piece the winning side takes and doesn't give back.
+        val took = IntArray(7)
+        for (i in moves.indices) {
+            val p = ps[i]
+            val m = moves[i]
+            if (!p.isCapture(m)) continue
+            val t = if (p[m.to] == 0) Piece.PAWN else Math.abs(p[m.to])
+            if (p.white == gainer) took[t]++ else took[t]--
+        }
+        val g = side(gainer)
+        val summary =
+            when {
+                end.isCheckmate() -> "$g forces checkmate."
+                took[Piece.QUEEN] > 0 && net >= 5 -> "$g wins the queen."
+                took[Piece.ROOK] > 0 && net >= 4 -> "$g wins a rook."
+                net >= 3 -> "$g wins a piece."
+                net == 2 -> "$g wins two pawns."
+                net == 1 -> "$g wins a pawn."
+                else -> "$g gets a much better position."
+            }
+        return Refutation(moves, summary, steps)
+    }
+
+    private fun stepLine(
+        p: Position,
+        m: Move,
+        after: Position,
+        side: String,
+    ): String {
+        val san = p.san(m)
+        val t = Math.abs(p[m.from])
+        val piece = Piece.name(t)
+        val check = if (after.inCheck()) ", with check" else ""
+        return when {
+            after.isCheckmate() -> "$side plays $san. Checkmate."
+            m.promo != Piece.NONE -> "$side plays $san: the pawn becomes a ${Piece.name(m.promo)}$check."
+            p.isCapture(m) -> {
+                val taken = if (p[m.to] == 0) "pawn" else Piece.name(Math.abs(p[m.to]))
+                "$side plays $san, taking the $taken on ${sqName(m.to)}$check."
+            }
+            after.inCheck() -> "$side plays $san, check."
+            else -> {
+                val target = attackedTarget(after, m.to, p.white)
+                if (target != null) "$side plays $san: the $piece attacks the $target." else "$side plays $san."
+            }
+        }
+    }
+
+    /**
+     * What the piece just moved to [s] now threatens: the most valuable enemy piece it attacks
+     * that is either worth more than it or not defended. Null when nothing.
+     */
+    private fun attackedTarget(
+        after: Position,
+        s: Int,
+        moverWhite: Boolean,
+    ): String? {
+        val own = Piece.value(Math.abs(after[s]).let { if (it == Piece.KING) Piece.QUEEN else it })
+        var best = 0
+        var name: String? = null
+        for (q in 0 until 64) {
+            val v = after[q]
+            if (v == 0 || (v > 0) == moverWhite) continue
+            val t = Math.abs(v)
+            if (t == Piece.KING) continue
+            if (!after.attackers(q, moverWhite).contains(s)) continue
+            val worth = Piece.value(t)
+            val loose = after.attackers(q, !moverWhite).isEmpty()
+            if ((worth > own || loose) && worth > best) {
+                best = worth
+                name = "${Piece.name(t)} on ${sqName(q)}"
+            }
+        }
+        return name
+    }
+
     /** One line for the summary card. */
     fun summary(
         review: Review,

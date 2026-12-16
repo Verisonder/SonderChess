@@ -86,7 +86,13 @@ class Stockfish private constructor(
             val move = t.valueAfter("pv") ?: return@readUntil
             val v = t[si + 2].toIntOrNull() ?: return@readUntil
             val sign = if (whiteToMove) 1 else -1
-            lines[pv] = if (t[si + 1] == "mate") EngineLine(move, mate = v * sign) else EngineLine(move, cp = v * sign)
+            val line = t.subList(t.indexOf("pv") + 1, t.size).filter { it.length in 4..5 }
+            lines[pv] =
+                if (t[si + 1] == "mate") {
+                    EngineLine(move, mate = v * sign, pv = line)
+                } else {
+                    EngineLine(move, cp = v * sign, pv = line)
+                }
             reached = maxOf(reached, d)
             onUpdate?.invoke(PositionEval(lines.filterNotNull(), reached))
         }

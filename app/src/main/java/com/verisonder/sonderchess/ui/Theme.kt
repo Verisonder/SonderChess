@@ -30,6 +30,9 @@ object C {
     val light = Color(0xFFEDD5AF)
     val dark = Color(0xFFB88662)
     val arrow = Color(0xCC96BC4B)
+
+    /** The arrow for a threat: what punishes a bad move. */
+    val threat = Color(0xD9F0823C)
     val evalWhite = Color(0xFFF5F5F5)
     val evalBlack = Color(0xFF403D39)
     val error = Color(0xFFFA412D)

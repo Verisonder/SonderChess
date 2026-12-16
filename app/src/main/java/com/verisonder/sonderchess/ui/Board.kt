@@ -120,6 +120,8 @@ fun ChessBoard(
     marks: Map<Int, Color> = emptyMap(),
     /** A square whose piece isn't drawn (it's being carried by a finger). */
     hidden: Int? = null,
+    /** Colour of [arrows]: the engine's green, or [C.threat] for a threat. */
+    arrowColor: Color = C.arrow,
 ) {
     val pieces = piecePainters(set)
     val tm = rememberTextMeasurer()
@@ -218,7 +220,7 @@ fun ChessBoard(
             }
         }
         if (a == null) {
-            for (ar in arrows) drawArrow(origin(ar.from), origin(ar.to), s, isKnightJump(ar), fade.value)
+            for (ar in arrows) drawArrow(origin(ar.from), origin(ar.to), s, isKnightJump(ar), fade.value, arrowColor)
         }
         if (last != null && label != null && a == null && pop.value > 0.01f) {
             val o = origin(last.to)
@@ -277,6 +279,7 @@ private fun DrawScope.drawArrow(
     s: Float,
     knight: Boolean,
     alpha: Float = 1f,
+    color: Color = C.arrow,
 ) {
     val half = s / 2f
     val a = Offset(fromO.x + half, fromO.y + half)
@@ -301,7 +304,7 @@ private fun DrawScope.drawArrow(
             for (i in 1 until points.size - 1) lineTo(points[i].x, points[i].y)
             lineTo(baseCenter.x, baseCenter.y)
         }
-    drawPath(path, C.arrow, alpha = alpha, style = Stroke(width = w, cap = StrokeCap.Butt, join = StrokeJoin.Miter))
+    drawPath(path, color, alpha = alpha, style = Stroke(width = w, cap = StrokeCap.Butt, join = StrokeJoin.Miter))
     val nx = -sin(ang)
     val ny = cos(ang)
     val tri =
@@ -311,7 +314,7 @@ private fun DrawScope.drawArrow(
             lineTo(baseCenter.x - nx * head * 0.62f, baseCenter.y - ny * head * 0.62f)
             close()
         }
-    drawPath(tri, C.arrow, alpha = alpha)
+    drawPath(tri, color, alpha = alpha)
 }
 
 /**

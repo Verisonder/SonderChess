@@ -32,16 +32,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
-import com.verisonder.sonderchess.core.PositionEval
-import com.verisonder.sonderchess.engine.Stockfish
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlin.concurrent.thread
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +57,14 @@ import com.verisonder.sonderchess.core.Explain
 import com.verisonder.sonderchess.core.Label
 import com.verisonder.sonderchess.core.Move
 import com.verisonder.sonderchess.core.Position
+import com.verisonder.sonderchess.core.PositionEval
+import com.verisonder.sonderchess.engine.Stockfish
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.concurrent.thread
 
 /**
  * Move-by-move review. [startPly] is the move shown first (-1 = the starting position).
@@ -87,13 +87,26 @@ fun ReviewScreen(
     // are; any step through the game (arrows, the strip, Next) goes back to it.
     var explore by remember { mutableStateOf<List<Pair<Position, Move>>>(emptyList()) }
     var liveEval by remember { mutableStateOf<PositionEval?>(null) }
+
     /** What the engine found for each position of the side line (and the one it starts from). */
     val sideEvals = remember { androidx.compose.runtime.mutableStateMapOf<String, PositionEval>() }
+
+    // Explain: after a bad move, the engine's punishing line, one move at a time in plain words.
+    var explainFor by remember { mutableStateOf(-2) }
+    var refutation by remember { mutableStateOf<Explain.Refutation?>(null) }
+    var explainStep by remember { mutableStateOf(0) }
+
+    fun stopExplain() {
+        explainFor = -2
+        refutation = null
+        explainStep = 0
+    }
 
     fun go(p: Int) {
         val n = p.coerceIn(-1, last)
         showBest = false
         explore = emptyList()
+        stopExplain()
         ply = n
     }
 
@@ -124,9 +137,30 @@ fun ReviewScreen(
         }
     val exploring = explore.isNotEmpty()
     val gamePos = boardPos
-    val shownPos: Position = if (exploring) explore.last().first else gamePos
-    val shownMove: Move? = if (exploring) explore.last().second else boardMove
-    val shownLabel: Label? = if (exploring) null else boardLabel
+    val explaining = explainFor >= 0 && explainFor == ply && !exploring
+    val ref = if (explaining) refutation else null
+    val canExplain =
+        !exploring && !showingBest && mr != null && mr.label in BAD && positions[ply + 1].legalMoves().isNotEmpty()
+    // While explaining: the position after the first [explainStep] moves of the punishing line.
+    val explainPos: Position? =
+        ref?.let { rf ->
+            var p = positions[ply + 1]
+            for (m in rf.moves.take(explainStep)) p = p.play(m)
+            p
+        }
+    val shownPos: Position =
+        when {
+            exploring -> explore.last().first
+            explainPos != null -> explainPos
+            else -> gamePos
+        }
+    val shownMove: Move? =
+        when {
+            exploring -> explore.last().second
+            ref != null && explainStep > 0 -> ref.moves[explainStep - 1]
+            else -> boardMove
+        }
+    val shownLabel: Label? = if (exploring || (ref != null && explainStep > 0)) null else boardLabel
     val evalNow: EngineLine =
         if (exploring) {
             liveEval?.lines?.firstOrNull() ?: r.evals[ply + 1]
@@ -136,7 +170,10 @@ fun ReviewScreen(
     // The arrow shows the best move for whoever is to move in the position on the board (after
     // your move, your opponent's best reply). "Best" still shows what you could have played.
     val boardArrows =
-        if (arrows && !showingBest && (!exploring || liveEval != null)) {
+        if (ref != null) {
+            // The next move of the line, in the threat colour.
+            listOfNotNull(ref.moves.getOrNull(explainStep))
+        } else if (arrows && !showingBest && (!exploring || liveEval != null)) {
             listOfNotNull(
                 runCatching { Move.fromUci(evalNow.move) }
                     .getOrNull()
@@ -145,6 +182,8 @@ fun ReviewScreen(
         } else {
             emptyList()
         }
+    // After a bad move the arrow is the reply that punishes it: drawn as a threat.
+    val threatArrow = ref != null || (!exploring && !showingBest && mr != null && mr.label in BAD)
 
     // Stockfish keeps looking at your side line as you play it, deeper and deeper, so the arrow
     // and the bar always show the best move there. Started the first time you move a piece.
@@ -155,6 +194,26 @@ fun ReviewScreen(
     }
     DisposableEffect(Unit) {
         onDispose { engine?.let { e -> thread { runCatching { e.stop() }.also { e.close() } } } }
+    }
+    LaunchedEffect(explainFor) {
+        val at = explainFor
+        if (at < 0) return@LaunchedEffect
+        if (engine == null) engine = runCatching { Stockfish.start(context) }.getOrNull()
+        val e = engine ?: return@LaunchedEffect stopExplain()
+        val from = positions[at + 1]
+        val found =
+            lock.withLock {
+                runCatching { kotlinx.coroutines.withContext(Dispatchers.IO) { e.analyse(from.fen(), 18) } }.getOrNull()
+            }
+        if (explainFor != at) return@LaunchedEffect
+        val line =
+            found
+                ?.lines
+                ?.firstOrNull()
+                ?.pv
+                .orEmpty()
+        refutation = Explain.refutation(from, line)
+        if (refutation == null) stopExplain()
     }
     // The position the side line starts from already has the game's evaluation.
     LaunchedEffect(exploring) {
@@ -219,6 +278,14 @@ fun ReviewScreen(
         if (m != null) Sounds.play(if (brilliant) SoundEvent.Brilliant else Sounds.eventFor(positions[ply], m))
     }
 
+    LaunchedEffect(explainStep, ref) {
+        val rf = ref ?: return@LaunchedEffect
+        if (explainStep == 0) return@LaunchedEffect
+        var p = positions[ply + 1]
+        for (m in rf.moves.take(explainStep - 1)) p = p.play(m)
+        Sounds.play(Sounds.eventFor(p, rf.moves[explainStep - 1]))
+    }
+
     Box(Modifier.fillMaxSize()) {
         ReviewBackground()
         Column(Modifier.fillMaxSize()) {
@@ -235,19 +302,25 @@ fun ReviewScreen(
                 Coach(68.dp, reactTo = ply)
                 Spacer(Modifier.width(4.dp))
                 Bubble(Modifier.weight(1f)) {
+                    val explainKey =
+                        when {
+                            !explaining -> -1
+                            ref == null -> 100
+                            else -> explainStep
+                        }
                     AnimatedContent(
-                        targetState = Triple(ply, showingBest, explore.size),
+                        targetState = BubbleKey(ply, showingBest, explore.size, explainKey),
                         transitionSpec = {
                             (fadeIn(tween(180, delayMillis = 60)) + scaleIn(tween(220, delayMillis = 60), initialScale = 0.94f))
                                 .togetherWith(fadeOut(tween(90)))
                                 .using(SizeTransform(clip = false))
                         },
                         label = "coach",
-                    ) { (p, best, side) ->
-                        if (side > 0) {
-                            SideBubble(o, explore.take(side), gamePos, sideEvals)
-                        } else {
-                            BubbleBody(o, positions, p, best)
+                    ) { k ->
+                        when {
+                            k.side > 0 -> SideBubble(o, explore.take(k.side), gamePos, sideEvals)
+                            k.explain >= 0 -> ExplainBubble(ref, explainStep, r.evals[k.ply + 1])
+                            else -> BubbleBody(o, positions, k.ply, k.best)
                         }
                     }
                 }
@@ -264,8 +337,10 @@ fun ReviewScreen(
                         arrows = boardArrows,
                         label = shownLabel,
                         modifier = Modifier.size(boardSize),
+                        arrowColor = if (threatArrow) C.threat else C.arrow,
                     ) { m ->
                         Sounds.play(Sounds.eventFor(shownPos, m))
+                        if (explaining) stopExplain()
                         explore = explore + (shownPos.play(m) to m)
                     }
                 }
@@ -276,12 +351,17 @@ fun ReviewScreen(
             }
             // The free space under the moves: swipe left for the next move, right for the one before.
             Box(
-                Modifier.weight(1f).fillMaxWidth().pointerInput(ply, exploring) {
+                Modifier.weight(1f).fillMaxWidth().pointerInput(ply, exploring, explaining) {
                     var dx = 0f
                     detectHorizontalDragGestures(
                         onDragStart = { dx = 0f },
                         onDragEnd = {
-                            if (dx < -60f) {
+                            val rf = refutation
+                            if (explaining && rf != null) {
+                                // In an explanation: step through its line.
+                                if (dx < -60f && explainStep < rf.moves.size) explainStep++
+                                if (dx > 60f && explainStep > 0) explainStep--
+                            } else if (dx < -60f) {
                                 go(ply + 1)
                             } else if (dx > 60f) {
                                 // In a side line: one of your moves back first.
@@ -300,9 +380,19 @@ fun ReviewScreen(
                 BarButton(
                     "Best",
                     on = showingBest,
-                    enabled = !exploring && mr != null && bestMove != null && mr.label != Label.Best && mr.label != Label.Book,
+                    enabled =
+                        !exploring && !explaining && mr != null && bestMove != null && mr.label != Label.Best && mr.label != Label.Book,
                 ) {
                     showBest = !showBest
+                }
+                BarButton("Explain", on = explaining, enabled = canExplain || explaining) {
+                    if (explaining) {
+                        stopExplain()
+                    } else {
+                        explainStep = 0
+                        refutation = null
+                        explainFor = ply
+                    }
                 }
                 BarButton("Share", on = false, enabled = true) {
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, r.game.toPgn())
@@ -310,8 +400,19 @@ fun ReviewScreen(
                 }
                 Spacer(Modifier.width(8.dp))
                 Box(Modifier.weight(1f)) {
-                    GreenButton(if (exploring) "Back to game" else if (ply >= last) "Done" else "Next", height = 52.dp) {
-                        if (exploring) {
+                    val rf = ref
+                    val label =
+                        when {
+                            exploring -> "Back to game"
+                            explaining && rf != null && explainStep < rf.moves.size -> "Next step"
+                            explaining -> "Got it"
+                            ply >= last -> "Done"
+                            else -> "Next"
+                        }
+                    GreenButton(label, height = 52.dp) {
+                        if (explaining) {
+                            if (rf != null && explainStep < rf.moves.size) explainStep++ else stopExplain()
+                        } else if (exploring) {
                             explore = emptyList()
                         } else if (ply >=
                             last
@@ -423,7 +524,7 @@ private fun BarButton(
         }
     Column(
         Modifier
-            .width(64.dp)
+            .width(56.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 6.dp),
@@ -451,6 +552,18 @@ private fun BarButton(
                 "Best" -> {
                     drawCircle(col, 6.5f * u, o(10.5f, 10.5f), style = st)
                     drawLine(col, o(15.3f, 15.3f), o(20f, 20f), st.width, StrokeCap.Round)
+                }
+                "Explain" -> {
+                    // A light bulb: round top, narrow neck, two base lines.
+                    p.moveTo(9f * u, 15.5f * u)
+                    p.cubicTo(6.2f * u, 13.6f * u, 5.2f * u, 10.8f * u, 6.4f * u, 8.2f * u)
+                    p.cubicTo(7.6f * u, 5.4f * u, 10f * u, 4f * u, 12f * u, 4f * u)
+                    p.cubicTo(14f * u, 4f * u, 16.4f * u, 5.4f * u, 17.6f * u, 8.2f * u)
+                    p.cubicTo(18.8f * u, 10.8f * u, 17.8f * u, 13.6f * u, 15f * u, 15.5f * u)
+                    p.close()
+                    drawPath(p, col, style = st)
+                    drawLine(col, o(9.5f, 18.5f), o(14.5f, 18.5f), st.width, StrokeCap.Round)
+                    drawLine(col, o(10.5f, 21f), o(13.5f, 21f), st.width, StrokeCap.Round)
                 }
                 else -> {
                     drawLine(col, o(8.4f, 10.8f), o(15.6f, 7.2f), st.width, StrokeCap.Round)
@@ -552,8 +665,12 @@ private fun SideBubble(
         }
         return
     }
-    val game = com.verisonder.sonderchess.core.Game(emptyMap(), before.fen(), listOf(m))
-    val mini = com.verisonder.sonderchess.core.Classifier.review(game, listOf(eb, ea))
+    val game =
+        com.verisonder.sonderchess.core
+            .Game(emptyMap(), before.fen(), listOf(m))
+    val mini =
+        com.verisonder.sonderchess.core.Classifier
+            .review(game, listOf(eb, ea))
     val mr = mini.moves.first()
     val words = Explain.move(mini, 0, before.white == o.saved.meWhite)
     Column {
@@ -571,5 +688,65 @@ private fun SideBubble(
         }
         Spacer(Modifier.height(4.dp))
         Text(words.line, style = body(14, color = C.bubbleText))
+    }
+}
+
+/** Bad moves the coach can explain (and whose punishing reply is drawn as a threat). */
+private val BAD = setOf(Label.Inaccuracy, Label.Mistake, Label.Miss, Label.Blunder)
+
+/** What the coach bubble is showing, so it animates when that changes. */
+private data class BubbleKey(
+    val ply: Int,
+    val best: Boolean,
+    val side: Int,
+    /** -1 when not explaining, 100 while the engine is still looking, else the step. */
+    val explain: Int,
+)
+
+/** The coach walking through what punishes a bad move, one step at a time. */
+@Composable
+private fun ExplainBubble(
+    ref: Explain.Refutation?,
+    step: Int,
+    eval: EngineLine,
+) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BulbIcon(20.dp)
+            Spacer(Modifier.width(6.dp))
+            Text("Explaining", style = body(16, FontWeight.Bold, C.bubbleText), modifier = Modifier.weight(1f))
+            Box(
+                Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xFFEEEEEE)).padding(horizontal = 6.dp, vertical = 2.dp),
+            ) { Text(evalText(eval, null), style = body(12, FontWeight.Bold, C.bubbleText)) }
+        }
+        Spacer(Modifier.height(4.dp))
+        val text =
+            when {
+                ref == null -> "Let me show you what this allows…"
+                step == 0 -> "${ref.summary} Here's how."
+                step == ref.moves.size -> "${ref.steps[step - 1]} ${ref.summary}"
+                else -> ref.steps[step - 1]
+            }
+        Text(text, style = body(14, color = C.bubbleText))
+    }
+}
+
+/** A small filled bulb in the threat colour, for the Explaining headline. */
+@Composable
+private fun BulbIcon(size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val u = this.size.width / 24f
+        val bulb =
+            Path().apply {
+                moveTo(9f * u, 16f * u)
+                cubicTo(5.8f * u, 14f * u, 4.8f * u, 10.8f * u, 6.1f * u, 7.9f * u)
+                cubicTo(7.4f * u, 4.9f * u, 10f * u, 3f * u, 12f * u, 3f * u)
+                cubicTo(14f * u, 3f * u, 16.6f * u, 4.9f * u, 17.9f * u, 7.9f * u)
+                cubicTo(19.2f * u, 10.8f * u, 18.2f * u, 14f * u, 15f * u, 16f * u)
+                close()
+            }
+        drawPath(bulb, Color(0xFFF7C631))
+        drawLine(Color(0xFF8A8783), Offset(9.5f * u, 18.6f * u), Offset(14.5f * u, 18.6f * u), 2f * u, StrokeCap.Round)
+        drawLine(Color(0xFF8A8783), Offset(10.5f * u, 21.2f * u), Offset(13.5f * u, 21.2f * u), 2f * u, StrokeCap.Round)
     }
 }

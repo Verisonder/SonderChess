@@ -81,6 +81,7 @@ fun InteractiveBoard(
     enabled: Boolean = true,
     marks: Map<Int, Color> = emptyMap(),
     label: com.verisonder.sonderchess.core.Label? = null,
+    arrowColor: Color = C.arrow,
     onMove: (Move) -> Unit,
 ) {
     val fen = position.fen()
@@ -104,6 +105,7 @@ fun InteractiveBoard(
             flipped = flipped,
             modifier = Modifier.fillMaxSize(),
             animate = !dropped,
+            arrowColor = arrowColor,
             marks = tints,
             hidden = if (drag != null) selected else null,
         )

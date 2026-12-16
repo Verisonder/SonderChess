@@ -34,11 +34,15 @@ enum class Label(
     val good: Boolean get() = ordinal <= Book.ordinal
 }
 
-/** One engine line: first move (UCI) and score from White's side. */
+/**
+ * One engine line: first move (UCI) and score from White's side. [pv] is the whole line when
+ * the engine gave it (not saved with reviews: only used while looking at a position).
+ */
 data class EngineLine(
     val move: String,
     val cp: Int? = null,
     val mate: Int? = null,
+    val pv: List<String> = emptyList(),
 ) {
     /** Centipawns, mates folded into ±10000 (sooner mates score higher). */
     val score: Int get() =
