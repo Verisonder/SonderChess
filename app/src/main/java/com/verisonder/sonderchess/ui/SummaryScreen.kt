@@ -1,9 +1,13 @@
 package com.verisonder.sonderchess.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,17 +24,26 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.verisonder.sonderchess.core.Explain
 import com.verisonder.sonderchess.core.Label
+import com.verisonder.sonderchess.core.Phase
+import com.verisonder.sonderchess.core.Review
 import kotlin.math.roundToInt
 
 /** The first page after analysis: coach, graph, accuracy, label counts. */
@@ -72,18 +86,52 @@ fun SummaryScreen(o: Opened) {
             Spacer(Modifier.height(14.dp))
             Box(Modifier.fillMaxWidth().height(1.dp).background(C.line))
             Spacer(Modifier.height(6.dp))
-            for ((i, l) in Label.entries.withIndex()) {
-                Row(
-                    Modifier.fillMaxWidth().height(36.dp).appear(i, listOf("summary", o.saved.id, i)),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RowTitle(l.title)
-                    Count(r.count(true, l), l, Modifier.weight(1f), fresh)
-                    Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) { LabelIcon(l, 22.dp) }
-                    Count(r.count(false, l), l, Modifier.weight(1f), fresh)
+            // The labels that tell the story; the rest (and empty ones) fold away until asked for.
+            var all by rememberSaveable(o.saved.id) { mutableStateOf(false) }
+            val shown =
+                Label.entries.filter { l ->
+                    all || (l !in QUIET && (r.count(true, l) > 0 || r.count(false, l) > 0))
+                }
+            Column(Modifier.animateContentSize(tween(260))) {
+                for ((i, l) in shown.withIndex()) {
+                    Row(
+                        Modifier.fillMaxWidth().height(36.dp).appear(i, listOf("summary", o.saved.id, l.ordinal)),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RowTitle(l.title)
+                        Count(r.count(true, l), l, Modifier.weight(1f), fresh)
+                        Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) { LabelIcon(l, 22.dp) }
+                        Count(r.count(false, l), l, Modifier.weight(1f), fresh)
+                    }
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { all = !all },
+                contentAlignment = Alignment.Center,
+            ) {
+                val turn by animateFloatAsState(if (all) 180f else 0f, tween(260), label = "fold")
+                Canvas(Modifier.size(16.dp).graphicsLayer { rotationZ = turn }) {
+                    val w = 2.5.dp.toPx()
+                    drawLine(
+                        C.dim,
+                        Offset(size.width * 0.15f, size.height * 0.35f),
+                        Offset(size.width / 2, size.height * 0.7f),
+                        w,
+                        StrokeCap.Round,
+                    )
+                    drawLine(
+                        C.dim,
+                        Offset(size.width * 0.85f, size.height * 0.35f),
+                        Offset(size.width / 2, size.height * 0.7f),
+                        w,
+                        StrokeCap.Round,
+                    )
+                }
+            }
             Box(Modifier.fillMaxWidth().height(1.dp).background(C.line))
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -92,6 +140,8 @@ fun SummaryScreen(o: Opened) {
                 Spacer(Modifier.width(28.dp))
                 CountedScore(r.rating(false).toDouble(), false, Modifier.weight(1f), decimals = false, animate = fresh)
             }
+            Spacer(Modifier.height(16.dp))
+            PhaseRatings(o, fresh)
             r.opening?.let {
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.Top) {
@@ -168,4 +218,54 @@ private fun Count(
         modifier = modifier,
         textAlign = TextAlign.Center,
     )
+}
+
+/** Labels left out of the folded table: they rarely tell you anything about the game. */
+private val QUIET = setOf(Label.Book, Label.Good, Label.Inaccuracy)
+
+/**
+ * Your rating for each part of this game (opening, tactics, strategy, endgame), from how
+ * accurate your moves were there: a tick when it went well, a question mark when it didn't.
+ */
+@Composable
+private fun PhaseRatings(
+    o: Opened,
+    fresh: Boolean,
+) {
+    val me = o.saved.meWhite
+    val phases = remember(o) { o.review.phases(me) }
+    if (phases.values.all { it == null }) return
+    Text("How you played", style = display(17), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+    Spacer(Modifier.height(8.dp))
+    for ((i, ph) in Phase.entries.withIndex()) {
+        val acc = phases[ph]
+        Row(
+            Modifier.fillMaxWidth().height(40.dp).appear(i, listOf("phase", o.saved.id, i)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RowTitle(ph.title)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                when {
+                    acc == null -> Text("—", style = body(17, FontWeight.Bold, C.faint))
+                    acc >= 75.0 -> LabelIcon(Label.Excellent, 24.dp)
+                    else -> LabelIcon(Label.Mistake, 24.dp)
+                }
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                if (acc != null) {
+                    val shown = remember { Animatable(if (fresh) 0f else Review.ratingFor(acc).toFloat()) }
+                    LaunchedEffect(acc) {
+                        shown.animateTo(
+                            Review.ratingFor(acc).toFloat(),
+                            tween(800, delayMillis = 200 + i * 80, easing = FastOutSlowInEasing),
+                        )
+                    }
+                    Text(
+                        (shown.value.toInt() / 50 * 50).toString(),
+                        style = body(17, FontWeight.Bold, C.text),
+                    )
+                }
+            }
+        }
+    }
 }

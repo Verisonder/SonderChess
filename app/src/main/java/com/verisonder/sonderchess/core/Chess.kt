@@ -455,6 +455,16 @@ class Position private constructor(
         return best
     }
 
+    /** Material of one side's pieces, pawns and king left out (queen 9, rook 5, bishop and knight 3). */
+    fun pieceMaterial(ofWhite: Boolean): Int {
+        var t = 0
+        for (p in board) {
+            val a = Math.abs(p)
+            if (p != 0 && (p > 0) == ofWhite && a != Piece.KING && a != Piece.PAWN) t += Piece.value(a)
+        }
+        return t
+    }
+
     /** Total material of one side in pawns (king excluded). */
     fun material(ofWhite: Boolean): Int {
         var t = 0

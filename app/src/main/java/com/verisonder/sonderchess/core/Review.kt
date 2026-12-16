@@ -116,10 +116,49 @@ data class Review(
     ) = moves.count { it.white == white && it.label == label }
 
     /** A rough game rating from accuracy (shown as an estimate). */
-    fun rating(white: Boolean): Int {
-        val a = if (white) accuracyWhite else accuracyBlack
-        return (1450.0 + (a - 78.3) * 96.0).toInt().coerceIn(100, 3200) / 50 * 50
+    fun rating(white: Boolean): Int = ratingFor(if (white) accuracyWhite else accuracyBlack)
+
+    /**
+     * How one side did in each part of the game: average accuracy of its moves there, null
+     * when it played none. Opening: book moves and the first ten moves. Endgame: few pieces
+     * left. In between, Tactics are the sharp moments (captures, checks, a big difference
+     * between the best move and the rest, or a big swing) and Strategy the quiet ones.
+     */
+    fun phases(white: Boolean): Map<Phase, Double?> {
+        val ps = game.positions()
+        val acc = HashMap<Phase, MutableList<Double>>()
+        for (mr in moves) {
+            if (mr.white != white) continue
+            val p = ps[mr.ply]
+            val m = game.moves[mr.ply]
+            val phase =
+                when {
+                    mr.label == Label.Book || p.fullmove <= 10 -> Phase.Opening
+                    p.pieceMaterial(true) + p.pieceMaterial(false) <= 26 -> Phase.Endgame
+                    p.isCapture(m) ||
+                        ps[mr.ply + 1].inCheck() ||
+                        mr.label in setOf(Label.Brilliant, Label.Great, Label.Miss, Label.Blunder) ||
+                        mr.loss >= 0.10 -> Phase.Tactics
+                    else -> Phase.Strategy
+                }
+            acc.getOrPut(phase) { ArrayList() }.add(mr.accuracy)
+        }
+        return Phase.entries.associateWith { acc[it]?.average() }
     }
+
+    companion object {
+        fun ratingFor(accuracy: Double): Int = (1450.0 + (accuracy - 78.3) * 96.0).toInt().coerceIn(100, 3200) / 50 * 50
+    }
+}
+
+/** The parts of a game the summary rates separately. */
+enum class Phase(
+    val title: String,
+) {
+    Opening("Opening"),
+    Tactics("Tactics"),
+    Strategy("Strategy"),
+    Endgame("Endgame"),
 }
 
 /** Opening book: board key → (ECO, name). */
