@@ -87,6 +87,11 @@ class Store(
         get() = prefs.getBoolean("timeSpent", true)
         set(v) = prefs.edit().putBoolean("timeSpent", v).apply()
 
+    /** Review your newest games in the background while the app is open. Off unless chosen. */
+    var reviewAhead: Boolean
+        get() = prefs.getBoolean("reviewAhead", false)
+        set(v) = prefs.edit().putBoolean("reviewAhead", v).apply()
+
     /** Piece animation: 0 off, 1 slow, 2 normal, 3 fast. */
     var animation: Int
         get() = prefs.getInt("anim", 2)

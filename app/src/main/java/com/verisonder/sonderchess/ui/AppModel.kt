@@ -257,6 +257,8 @@ object AppModel {
         private set
     var showTimeSpent by mutableStateOf(true)
         private set
+    var reviewAhead by mutableStateOf(false)
+        private set
 
     /** Bumped when a new custom background picture is saved, so it reloads. */
     var backgroundVersion by mutableStateOf(0)
@@ -311,6 +313,79 @@ object AppModel {
     fun useShowTimeSpent(v: Boolean) {
         showTimeSpent = v
         store.showTimeSpent = v
+    }
+
+    fun useReviewAhead(v: Boolean) {
+        reviewAhead = v
+        store.reviewAhead = v
+        if (v) resumeAhead() else pauseAhead()
+    }
+
+    /** The quiet background reviews of your newest games, when [reviewAhead] is on. */
+    private var aheadJob: Job? = null
+
+    /** How many of your newest games are kept reviewed ahead of time. */
+    private const val AHEAD = 5
+
+    /** Starts (or restarts) reviewing your newest unreviewed games in the background. */
+    fun resumeAhead() {
+        if (!reviewAhead || aheadJob?.isActive == true || job?.isActive == true) return
+        val me = username ?: return
+        val newest = archive.sortedByDescending { it.endTime }.take(AHEAD)
+        if (newest.isEmpty()) return
+        aheadJob =
+            scope.launch {
+                val todo =
+                    withContext(Dispatchers.IO) {
+                        newest.filter { store.load(it.id)?.takeIf { s -> s.depth >= store.depth } == null }
+                    }
+                for (g in todo) {
+                    ensureActive()
+                    runCatching { reviewQuietly(g, me) }.onFailure { if (it is CancellationException) throw it }
+                }
+                refresh()
+            }
+    }
+
+    /** Stops the background reviews (the app left the screen, or a review you asked for started). */
+    fun pauseAhead() {
+        aheadJob?.cancel()
+        aheadJob = null
+    }
+
+    /** Reviews one archived game without showing anything, and saves it to your history. */
+    private suspend fun reviewQuietly(
+        g: ArchiveGame,
+        me: String,
+    ) {
+        val game = Pgn.parse(g.pgn)
+        val f =
+            FetchedGame(
+                game,
+                Player(g.white, g.whiteRating, false, null),
+                Player(g.black, g.blackRating, false, null),
+                g.id.substringAfter('-'),
+                g.id.substringBefore('-'),
+            )
+        val depth = store.depth
+        val evals = evaluate(f.game, depth) { _, _ -> }
+        val review = Classifier.review(f.game, evals, book())
+        val saved =
+            SavedGame(
+                g.id,
+                f.game,
+                f.white,
+                f.black,
+                !g.black.equals(me, true),
+                depth,
+                evals,
+                System.currentTimeMillis(),
+                review.accuracyWhite,
+                review.accuracyBlack,
+            )
+        synchronized(reviews) { reviews[g.id + "@" + saved.savedAt] = review }
+        withContext(Dispatchers.IO) { store.save(saved) }
+        refresh()
     }
 
     /** The game open on the game page. */
@@ -415,6 +490,7 @@ object AppModel {
         boardLabels = store.boardLabels
         explainAuto = store.explainAuto
         showTimeSpent = store.showTimeSpent
+        reviewAhead = store.reviewAhead
         connectHidden = store.connectHidden
         puzzleRating = store.puzzleRating
         puzzleStreak = store.puzzleStreak
@@ -466,6 +542,7 @@ object AppModel {
                 }
                 archive = ChessComApi.recentGames(u, archiveMonths)
                 offline = ChessComApi.offline
+                resumeAhead()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -742,21 +819,10 @@ object AppModel {
         val f = withAvatars(fetched)
         val positions = f.game.positions()
         screen = Screen.Analysing(f.white.name, f.black.name, 0, positions.size)
-        val evals = ArrayList<PositionEval>(positions.size)
-        val engine = Stockfish.start(app)
-        try {
-            engine.newGame()
-            withContext(Dispatchers.IO) {
-                for ((i, p) in positions.withIndex()) {
-                    ensureActive()
-                    val over = p.legalMoves().isEmpty()
-                    evals.add(if (over) PositionEval(emptyList()) else engine.analyse(p.fen(), depth))
-                    screen = Screen.Analysing(f.white.name, f.black.name, i + 1, positions.size, p.fen())
-                }
+        val evals =
+            evaluate(f.game, depth) { i, fen ->
+                screen = Screen.Analysing(f.white.name, f.black.name, i + 1, positions.size, fen)
             }
-        } finally {
-            withContext(Dispatchers.IO) { engine.close() }
-        }
         val review = Classifier.review(f.game, evals, book())
         val saved =
             SavedGame(
@@ -778,6 +844,31 @@ object AppModel {
         }
         opened = Opened(saved, review)
         screen = Screen.Summary(id)
+    }
+
+    /** Stockfish's evaluation of every position of [game], reporting each one as it's done. */
+    private suspend fun evaluate(
+        game: Game,
+        depth: Int,
+        onStep: (Int, String) -> Unit,
+    ): List<PositionEval> {
+        val positions = game.positions()
+        val evals = ArrayList<PositionEval>(positions.size)
+        val engine = Stockfish.start(app)
+        try {
+            engine.newGame()
+            withContext(Dispatchers.IO) {
+                for ((i, p) in positions.withIndex()) {
+                    ensureActive()
+                    val over = p.legalMoves().isEmpty()
+                    evals.add(if (over) PositionEval(emptyList()) else engine.analyse(p.fen(), depth))
+                    onStep(i, p.fen())
+                }
+            }
+        } finally {
+            withContext(Dispatchers.IO) { engine.close() }
+        }
+        return evals
     }
 
     /** Reviews already worked out this session, by game and save time. */
@@ -834,6 +925,8 @@ object AppModel {
 
     private fun start(block: suspend () -> Unit) {
         job?.cancel()
+        // A review you asked for comes first; the background ones wait until it's done.
+        pauseAhead()
         job =
             scope.launch {
                 try {
@@ -844,6 +937,7 @@ object AppModel {
                     screen = Screen.Failed(e.message ?: e.javaClass.simpleName)
                 }
             }
+        job?.invokeOnCompletion { resumeAhead() }
     }
 
     /** Re-run an open game at the current depth (e.g. after choosing Deep). */

@@ -26,6 +26,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 
 class MainActivity : ComponentActivity() {
+    // Background reviews only run while the app is on screen.
+    override fun onStart() {
+        super.onStart()
+        AppModel.resumeAhead()
+    }
+
+    override fun onStop() {
+        AppModel.pauseAhead()
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(C.bg.toArgb()),

@@ -24,6 +24,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -357,6 +359,25 @@ fun MoreScreen() {
             SlidingSegments(listOf("Fast", "Normal", "Deep"), depths.indexOf(depth).coerceAtLeast(0), track = C.panel, pill = C.panel2) {
                 depth = depths[it]
                 AppModel.setDepth(depths[it])
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(
+                Modifier.fillMaxWidth().clickable { AppModel.useReviewAhead(!AppModel.reviewAhead) }.padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Review new games ahead", style = body(15, FontWeight.Bold))
+                    Text(
+                        "Your 5 newest games are reviewed in the background while the app is open, so they open instantly. Uses some battery.",
+                        style = body(13, color = C.faint),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = AppModel.reviewAhead,
+                    onCheckedChange = { AppModel.useReviewAhead(it) },
+                    colors = SwitchDefaults.colors(checkedTrackColor = C.green, checkedThumbColor = Color.White),
+                )
             }
             Section("Look")
             MoreRow(1, "Theme", "${AppModel.board.name} board · ${AppModel.pieces.name} pieces") { AppModel.screen = Screen.Theme }
