@@ -65,7 +65,7 @@ fun SummaryScreen(o: Opened) {
             Spacer(Modifier.height(12.dp))
             val marks =
                 r.moves
-                    .filter { it.label in setOf(Label.Brilliant, Label.Great, Label.Miss, Label.Mistake, Label.Blunder) }
+                    .filter { it.label in setOf(Label.Brilliant, Label.Great, Label.Tricky, Label.Miss, Label.Mistake, Label.Blunder) }
                     .map { it.ply to it.label }
             EvalGraph(r.evals, marks, null, animate = fresh, onPick = { AppModel.screen = Screen.Board(o.saved.id, it - 1) })
             Spacer(Modifier.height(16.dp))

@@ -575,7 +575,7 @@ private fun highlights(
     r: com.verisonder.sonderchess.core.Review,
     meWhite: Boolean,
 ): List<Label> {
-    val order = listOf(Label.Brilliant, Label.Great, Label.Best, Label.Excellent, Label.Good)
+    val order = listOf(Label.Brilliant, Label.Great, Label.Tricky, Label.Best, Label.Excellent, Label.Good)
     val played = order.filter { r.count(meWhite, it) > 0 }
     return (played + listOf(Label.Best, Label.Excellent, Label.Good)).distinct().take(3).sortedBy { order.indexOf(it) }
 }

@@ -10,6 +10,9 @@ enum class Label(
 ) {
     Brilliant("Brilliant", 0xFF1BACA6, "!!"),
     Great("Great", 0xFF5C8BB0, "!"),
+
+    /** A good move that leaves bait: something looks free to take, but taking it doesn't pay. */
+    Tricky("Tricky", 0xFF9B6BD3, "!?"),
     Best("Best", 0xFF81B64C, "★"),
     Excellent("Excellent", 0xFF96BC4B, "✓✓"),
     Good("Good", 0xFF95B776, "✓"),
@@ -28,6 +31,7 @@ enum class Label(
             Mistake -> "is a mistake"
             Miss -> "is a miss"
             Blunder -> "is a blunder"
+            Tricky -> "is tricky"
             else -> "is ${title.lowercase()}"
         }
 
@@ -69,7 +73,7 @@ fun nextKeyMove(
     /** When set, only that side's key moves count (and the replies to them are skipped). */
     onlyWhite: Boolean? = null,
 ): Int {
-    fun key(l: Label) = l in setOf(Label.Brilliant, Label.Great, Label.Inaccuracy, Label.Mistake, Label.Miss, Label.Blunder)
+    fun key(l: Label) = l in setOf(Label.Brilliant, Label.Great, Label.Tricky, Label.Inaccuracy, Label.Mistake, Label.Miss, Label.Blunder)
     for (i in (ply + 1)..moves.lastIndex) {
         if (onlyWhite != null) {
             if (moves[i].white == onlyWhite && (i == 0 || key(moves[i].label))) return i
@@ -143,7 +147,7 @@ data class Review(
                     p.pieceMaterial(true) + p.pieceMaterial(false) <= 26 -> Phase.Endgame
                     p.isCapture(m) ||
                         ps[mr.ply + 1].inCheck() ||
-                        mr.label in setOf(Label.Brilliant, Label.Great, Label.Miss, Label.Blunder) ||
+                        mr.label in setOf(Label.Brilliant, Label.Great, Label.Tricky, Label.Miss, Label.Blunder) ||
                         mr.loss >= 0.10 -> Phase.Tactics
                     else -> Phase.Strategy
                 }
@@ -265,6 +269,14 @@ object Classifier {
             if (label != Label.Book) {
                 if (loss <= 0.05 && sac && wa >= 0.5 && wb < 0.90) {
                     label = Label.Brilliant
+                } else if (loss <= 0.05 &&
+                    sac &&
+                    hangAfter > hangBefore &&
+                    Math.abs(before[m.from]) != Piece.KING &&
+                    !after.inCheck()
+                ) {
+                    // Not a brilliant sacrifice (already winning, or not enough in it), but the bait is real.
+                    label = Label.Tricky
                 } else if (label == Label.Best &&
                     second != null &&
                     wb - second >= 0.10 &&

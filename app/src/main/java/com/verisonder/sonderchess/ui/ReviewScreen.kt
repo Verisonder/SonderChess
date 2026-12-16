@@ -471,9 +471,9 @@ private fun MoveStrip(
                 ) {
                     if (m.white) Text("${i / 2 + 1}.", style = body(14, color = C.faint))
                     if (m.white) Spacer(Modifier.width(4.dp))
-                    if (m.label in
-                        setOf(Label.Brilliant, Label.Great, Label.Best, Label.Miss, Label.Mistake, Label.Blunder, Label.Inaccuracy)
-                    ) {
+                    // Only the moments that matter get a badge: a best move only when it punished a slip.
+                    val punished = i > 0 && r.moves[i - 1].label in BAD
+                    if (m.label in MARKED || (m.label == Label.Best && punished)) {
                         LabelIcon(m.label, 15.dp)
                         Spacer(Modifier.width(3.dp))
                     }
@@ -485,10 +485,10 @@ private fun MoveStrip(
                                 FontWeight.Bold,
                                 if (on) {
                                     C.text
-                                } else if (m.label.good) {
-                                    C.dim
-                                } else {
+                                } else if (m.label in MARKED || (m.label == Label.Best && punished)) {
                                     m.label.colour()
+                                } else {
+                                    C.dim
                                 },
                             ),
                     )
@@ -706,6 +706,9 @@ private fun SideBubble(
         Text(words.line, style = body(14, color = C.bubbleText))
     }
 }
+
+/** Labels that always get a badge in the move list. */
+private val MARKED = setOf(Label.Brilliant, Label.Great, Label.Tricky, Label.Miss, Label.Mistake, Label.Blunder, Label.Inaccuracy)
 
 /** Bad moves the coach can explain (and whose punishing reply is drawn as a threat). */
 private val BAD = setOf(Label.Inaccuracy, Label.Mistake, Label.Miss, Label.Blunder)
