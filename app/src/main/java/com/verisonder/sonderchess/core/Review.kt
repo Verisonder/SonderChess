@@ -66,9 +66,15 @@ data class PositionEval(
 fun nextKeyMove(
     moves: List<MoveReview>,
     ply: Int,
+    /** When set, only that side's key moves count (and the replies to them are skipped). */
+    onlyWhite: Boolean? = null,
 ): Int {
     fun key(l: Label) = l in setOf(Label.Brilliant, Label.Great, Label.Inaccuracy, Label.Mistake, Label.Miss, Label.Blunder)
     for (i in (ply + 1)..moves.lastIndex) {
+        if (onlyWhite != null) {
+            if (moves[i].white == onlyWhite && (i == 0 || key(moves[i].label))) return i
+            continue
+        }
         if (i == 0 || key(moves[i].label)) return i
         val prev = moves[i - 1].label
         if (key(prev)) return i

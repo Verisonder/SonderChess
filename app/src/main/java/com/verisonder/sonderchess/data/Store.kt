@@ -67,6 +67,26 @@ class Store(
         get() = prefs.getBoolean("arrows", true)
         set(v) = prefs.edit().putBoolean("arrows", v).apply()
 
+    /** Game Review: Next stops only on your own key moves (and the replies to them). */
+    var keyMovesMine: Boolean
+        get() = prefs.getBoolean("keyMine", false)
+        set(v) = prefs.edit().putBoolean("keyMine", v).apply()
+
+    /** Game Review: the label badge on the board. */
+    var boardLabels: Boolean
+        get() = prefs.getBoolean("boardLabels", true)
+        set(v) = prefs.edit().putBoolean("boardLabels", v).apply()
+
+    /** Game Review: Explain steps on by itself every this many seconds (0 = tap to step). */
+    var explainAuto: Int
+        get() = prefs.getInt("explainAuto", 0)
+        set(v) = prefs.edit().putInt("explainAuto", v).apply()
+
+    /** Game Review: how long each move took, beside the clocks. */
+    var showTimeSpent: Boolean
+        get() = prefs.getBoolean("timeSpent", true)
+        set(v) = prefs.edit().putBoolean("timeSpent", v).apply()
+
     /** Piece animation: 0 off, 1 slow, 2 normal, 3 fast. */
     var animation: Int
         get() = prefs.getInt("anim", 2)

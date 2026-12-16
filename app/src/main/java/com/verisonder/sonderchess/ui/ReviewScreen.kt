@@ -163,7 +163,7 @@ fun ReviewScreen(
             ref != null && explainStep > 0 -> ref.moves[explainStep - 1]
             else -> boardMove
         }
-    val shownLabel: Label? = if (exploring || (ref != null && explainStep > 0)) null else boardLabel
+    val shownLabel: Label? = if (exploring || (ref != null && explainStep > 0) || !AppModel.boardLabels) null else boardLabel
     val evalNow: EngineLine =
         if (exploring) {
             liveEval?.lines?.firstOrNull() ?: r.evals[ply + 1]
@@ -281,6 +281,14 @@ fun ReviewScreen(
         if (m != null) Sounds.play(if (brilliant) SoundEvent.Brilliant else Sounds.eventFor(positions[ply], m))
     }
 
+    // "Explain plays by itself": the next step after the chosen pause.
+    LaunchedEffect(explainStep, ref, AppModel.explainAuto) {
+        val rf = ref ?: return@LaunchedEffect
+        val secs = AppModel.explainAuto
+        if (secs <= 0 || explainStep >= rf.moves.size) return@LaunchedEffect
+        kotlinx.coroutines.delay(secs * 1000L + if (explainStep == 0) 600L else 0L)
+        explainStep++
+    }
     LaunchedEffect(explainStep, ref) {
         val rf = ref ?: return@LaunchedEffect
         if (explainStep == 0) return@LaunchedEffect
@@ -425,9 +433,10 @@ fun ReviewScreen(
                         ) {
                             AppModel.screen = Screen.Summary(o.saved.id)
                         } else {
+                            val only = if (AppModel.keyMovesMine) o.saved.meWhite else null
                             go(
                                 com.verisonder.sonderchess.core
-                                    .nextKeyMove(r.moves, ply),
+                                    .nextKeyMove(r.moves, ply, only),
                             )
                         }
                     }
@@ -784,7 +793,7 @@ private fun ReviewPlayer(
             mine >= 0 -> g.clocks.getOrNull(mine)
             else -> g.timeControl()?.first?.toDouble()
         }
-    val took = if (mine >= 0 && mine == ply) spent.getOrNull(mine) else null
+    val took = if (AppModel.showTimeSpent && mine >= 0 && mine == ply) spent.getOrNull(mine) else null
     // Pieces of the other side that are gone from the board: the ones this player took.
     val taken = IntArray(7)
     for (t in Piece.PAWN..Piece.QUEEN) taken[t] = (count(start, !white, t) - count(pos, !white, t)).coerceAtLeast(0)

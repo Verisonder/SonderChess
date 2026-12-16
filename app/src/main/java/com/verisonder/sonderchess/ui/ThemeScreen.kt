@@ -255,6 +255,21 @@ private fun MoreTab() {
             Spacer(Modifier.height(8.dp))
             SlidingSegments(listOf("Off", "Slow", "Normal", "Fast"), AppModel.animation, height = 40.dp) { AppModel.useAnimation(it) }
             Spacer(Modifier.height(24.dp))
+            Text("Game Review", style = display(18))
+            Spacer(Modifier.height(4.dp))
+            Toggle(
+                "Next: only my key moves",
+                "Skip your opponent's moments, stop on yours",
+                AppModel.keyMovesMine,
+            ) { AppModel.useKeyMovesMine(it) }
+            Toggle("Labels on the board", "The badge on the square a move went to", AppModel.boardLabels) { AppModel.useBoardLabels(it) }
+            Toggle("Time per move", "How long each move took, beside the clocks", AppModel.showTimeSpent) { AppModel.useShowTimeSpent(it) }
+            Spacer(Modifier.height(10.dp))
+            Text("Explain plays by itself", style = body(16, FontWeight.Bold))
+            Text("Or tap to go through it step by step", style = body(13, color = C.faint))
+            Spacer(Modifier.height(8.dp))
+            SlidingSegments(listOf("Off", "1 s", "2 s", "3 s"), AppModel.explainAuto, height = 40.dp) { AppModel.useExplainAuto(it) }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }

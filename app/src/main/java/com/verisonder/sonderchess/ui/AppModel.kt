@@ -249,6 +249,14 @@ object AppModel {
         private set
     var animation by mutableStateOf(2)
         private set
+    var keyMovesMine by mutableStateOf(false)
+        private set
+    var boardLabels by mutableStateOf(true)
+        private set
+    var explainAuto by mutableStateOf(0)
+        private set
+    var showTimeSpent by mutableStateOf(true)
+        private set
 
     /** Bumped when a new custom background picture is saved, so it reloads. */
     var backgroundVersion by mutableStateOf(0)
@@ -283,6 +291,26 @@ object AppModel {
     fun useAnimation(v: Int) {
         animation = v
         store.animation = v
+    }
+
+    fun useKeyMovesMine(v: Boolean) {
+        keyMovesMine = v
+        store.keyMovesMine = v
+    }
+
+    fun useBoardLabels(v: Boolean) {
+        boardLabels = v
+        store.boardLabels = v
+    }
+
+    fun useExplainAuto(v: Int) {
+        explainAuto = v
+        store.explainAuto = v
+    }
+
+    fun useShowTimeSpent(v: Boolean) {
+        showTimeSpent = v
+        store.showTimeSpent = v
     }
 
     /** The game open on the game page. */
@@ -383,6 +411,10 @@ object AppModel {
         highlightLast = store.highlightLast
         showArrows = store.showArrows
         animation = store.animation
+        keyMovesMine = store.keyMovesMine
+        boardLabels = store.boardLabels
+        explainAuto = store.explainAuto
+        showTimeSpent = store.showTimeSpent
         connectHidden = store.connectHidden
         puzzleRating = store.puzzleRating
         puzzleStreak = store.puzzleStreak
