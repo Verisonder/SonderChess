@@ -13,6 +13,6 @@ captures/
 # Downloaded by tools/fetch_stockfish.sh (CI does it on every build).
 app/src/main/jniLibs/
 
-# The handoff is private — it stays with Nidal, never in the repo.
+# The handoff is private — it stays private, never in the repo.
 docs/HANDOFF.md
 HANDOFF.md

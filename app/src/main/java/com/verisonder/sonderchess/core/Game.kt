@@ -187,7 +187,7 @@ object Pgn {
         return out
     }
 
-    /** "A_Nidal won by resignation" → "by Resignation"; "Game drawn by repetition" → "by Repetition". */
+    /** "Player won by resignation" → "by Resignation"; "Game drawn by repetition" → "by Repetition". */
     fun endingOf(termination: String?): String? {
         val t = termination ?: return null
         val m = Regex("""\b(by|on)\s+(.+)$""", RegexOption.IGNORE_CASE).find(t.trim()) ?: return null

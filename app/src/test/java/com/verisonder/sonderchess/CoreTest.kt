@@ -47,8 +47,8 @@ class CoreTest {
     @Test
     fun reviewMatchesChessComClosely() {
         val dir = File("src/test/resources")
-        val game = Pgn.parse(File(dir, "nidal-vs-aerial-powers.pgn").readText())
-        val txt = File(dir, "nidal-vs-aerial-powers.evals.json").readText()
+        val game = Pgn.parse(File(dir, "player-vs-bot.pgn").readText())
+        val txt = File(dir, "player-vs-bot.evals.json").readText()
         val evals =
             Regex("\"lines\": \\[(.*?)\\]\\}")
                 .findAll(txt)
