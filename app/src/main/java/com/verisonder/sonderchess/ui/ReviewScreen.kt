@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -52,6 +51,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.verisonder.sonderchess.core.Classifier
 import com.verisonder.sonderchess.core.Clock
 import com.verisonder.sonderchess.core.EngineLine
 import com.verisonder.sonderchess.core.Explain
@@ -81,7 +81,7 @@ fun ReviewScreen(
     val spent = remember(o) { r.game.spent() }
     var ply by rememberSaveable(o.saved.id) { mutableStateOf(startPly) }
     var showBest by remember { mutableStateOf(false) }
-    var arrows by rememberSaveable { mutableStateOf(AppModel.showArrows) }
+    val arrows = AppModel.showArrows
     var flipped by rememberSaveable(o.saved.id) { mutableStateOf(!o.saved.meWhite) }
     val context = LocalContext.current
     val last = r.game.moves.size - 1
@@ -105,11 +105,25 @@ fun ReviewScreen(
         explainStep = 0
     }
 
+    // Retry: back to before a bad move, to find the better one yourself.
+    var retryFor by remember { mutableStateOf(-2) }
+    var retryState by remember { mutableStateOf(RetryState.Waiting) }
+    var retryTries by remember { mutableStateOf(0) }
+    var retryMove by remember { mutableStateOf<Move?>(null) }
+
+    fun stopRetry() {
+        retryFor = -2
+        retryState = RetryState.Waiting
+        retryTries = 0
+        retryMove = null
+    }
+
     fun go(p: Int) {
         val n = p.coerceIn(-1, last)
         showBest = false
         explore = emptyList()
         stopExplain()
+        stopRetry()
         ply = n
     }
 
@@ -140,6 +154,15 @@ fun ReviewScreen(
         }
     val exploring = explore.isNotEmpty()
     val gamePos = boardPos
+    val retrying = retryFor >= 0 && retryFor == ply && !exploring
+    val canRetry = !exploring && mr != null && mr.label in BAD && mr.bestUci != null
+    // While retrying: the position before the bad move, or after your try / the answer.
+    val retryShown: Move? =
+        when {
+            !retrying -> null
+            retryState == RetryState.Shown -> bestMove
+            else -> retryMove
+        }
     val explaining = explainFor >= 0 && explainFor == ply && !exploring
     val ref = if (explaining) refutation else null
     val canExplain =
@@ -154,16 +177,30 @@ fun ReviewScreen(
     val shownPos: Position =
         when {
             exploring -> explore.last().first
+            retrying -> retryShown?.let { positions[ply].play(it) } ?: positions[ply]
             explainPos != null -> explainPos
             else -> gamePos
         }
     val shownMove: Move? =
         when {
             exploring -> explore.last().second
+            retrying -> retryShown ?: if (ply > 0) r.game.moves[ply - 1] else null
             ref != null && explainStep > 0 -> ref.moves[explainStep - 1]
             else -> boardMove
         }
-    val shownLabel: Label? = if (exploring || (ref != null && explainStep > 0) || !AppModel.boardLabels) null else boardLabel
+    val retryLabel: Label? =
+        when {
+            !retrying || retryShown == null -> null
+            retryState == RetryState.Wrong -> Label.Mistake
+            else -> Label.Best
+        }
+    val shownLabel: Label? =
+        when {
+            !AppModel.boardLabels -> null
+            retrying -> retryLabel
+            exploring || (ref != null && explainStep > 0) -> null
+            else -> boardLabel
+        }
     val evalNow: EngineLine =
         if (exploring) {
             liveEval?.lines?.firstOrNull() ?: r.evals[ply + 1]
@@ -173,7 +210,9 @@ fun ReviewScreen(
     // The arrow shows the best move for whoever is to move in the position on the board (after
     // your move, your opponent's best reply). "Best" still shows what you could have played.
     val boardArrows =
-        if (ref != null) {
+        if (retrying) {
+            emptyList()
+        } else if (ref != null) {
             // The next move of the line, in the threat colour.
             listOfNotNull(ref.moves.getOrNull(explainStep))
         } else if (arrows && !showingBest && (!exploring || liveEval != null)) {
@@ -246,7 +285,7 @@ fun ReviewScreen(
                 val work =
                     async(Dispatchers.IO) {
                         runCatching {
-                            e.analyse(fen, 24) { pe ->
+                            e.analyse(fen, 24, lines = 3) { pe ->
                                 if (live) {
                                     liveEval = pe
                                     sideEvals[fen] = pe
@@ -281,6 +320,13 @@ fun ReviewScreen(
         if (m != null) Sounds.play(if (brilliant) SoundEvent.Brilliant else Sounds.eventFor(positions[ply], m))
     }
 
+    // A wrong try stays on the board for a moment, then goes back so you can try again.
+    LaunchedEffect(retryState, retryMove, retryTries) {
+        if (retryState != RetryState.Wrong || retryMove == null) return@LaunchedEffect
+        kotlinx.coroutines.delay(900)
+        retryMove = null
+    }
+
     // "Explain plays by itself": the next step after the chosen pause.
     LaunchedEffect(explainStep, ref, AppModel.explainAuto) {
         val rf = ref ?: return@LaunchedEffect
@@ -301,6 +347,13 @@ fun ReviewScreen(
         ReviewBackground()
         Column(Modifier.fillMaxSize()) {
             TopBar("Game Review", onBack = { AppModel.screen = Screen.Summary(o.saved.id) }) {
+                Box(
+                    Modifier.size(48.dp).clickable {
+                        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, r.game.toPgn())
+                        context.startActivity(Intent.createChooser(send, "Share PGN"))
+                    },
+                    contentAlignment = Alignment.Center,
+                ) { ToolGlyph("Share", C.dim, 22.dp) }
                 Box(Modifier.size(48.dp).clickable { flipped = !flipped }, contentAlignment = Alignment.Center) {
                     FlipIcon()
                 }
@@ -319,8 +372,9 @@ fun ReviewScreen(
                             ref == null -> 100
                             else -> explainStep
                         }
+                    val retryKey = if (retrying) retryState.ordinal * 100 + retryTries else -1
                     AnimatedContent(
-                        targetState = BubbleKey(ply, showingBest, explore.size, explainKey),
+                        targetState = BubbleKey(ply, showingBest, explore.size, explainKey, retryKey),
                         transitionSpec = {
                             (fadeIn(tween(180, delayMillis = 60)) + scaleIn(tween(220, delayMillis = 60), initialScale = 0.94f))
                                 .togetherWith(fadeOut(tween(90)))
@@ -330,6 +384,7 @@ fun ReviewScreen(
                     ) { k ->
                         when {
                             k.side > 0 -> SideBubble(o, explore.take(k.side), gamePos, sideEvals)
+                            k.retry >= 0 -> RetryBubble(o, k.ply, retryState, retryMove, retryTries)
                             k.explain >= 0 -> ExplainBubble(ref, explainStep, r.evals[k.ply + 1])
                             else -> BubbleBody(o, positions, k.ply, k.best, spent)
                         }
@@ -354,83 +409,126 @@ fun ReviewScreen(
                         arrowColor = if (threatArrow) C.threat else C.arrow,
                     ) { m ->
                         Sounds.play(Sounds.eventFor(shownPos, m))
+                        if (retrying) {
+                            if (retryState == RetryState.Waiting || retryState == RetryState.Wrong) {
+                                retryMove = m
+                                retryTries++
+                                retryState = if (goodEnough(o, ply, m)) RetryState.Right else RetryState.Wrong
+                                if (retryState == RetryState.Right) Sounds.play(SoundEvent.Brilliant)
+                            }
+                            return@InteractiveBoard
+                        }
                         if (explaining) stopExplain()
                         explore = explore + (shownPos.play(m) to m)
                     }
                 }
             }
             ReviewPlayer(o, !topWhite, shownPos, positions[0], ply, spent)
-            Box(Modifier.background(if (backgroundIsDark) Color.Transparent else C.bg.copy(alpha = 0.88f))) {
-                MoveStrip(o, ply, onPick = { go(it) })
+            // Below the board: your own analysis lines while you try moves, then the game's moves
+            // in two columns. Swipe sideways anywhere here to step through.
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(if (backgroundIsDark) Color.Transparent else C.bg.copy(alpha = 0.88f))
+                    .pointerInput(ply, exploring, explaining) {
+                        var dx = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { dx = 0f },
+                            onDragEnd = {
+                                val rf = refutation
+                                if (explaining && rf != null) {
+                                    // In an explanation: step through its line.
+                                    if (dx < -60f && explainStep < rf.moves.size) explainStep++
+                                    if (dx > 60f && explainStep > 0) explainStep--
+                                } else if (dx < -60f) {
+                                    go(ply + 1)
+                                } else if (dx > 60f) {
+                                    // In a side line: one of your moves back first.
+                                    if (explore.isNotEmpty()) explore = explore.dropLast(1) else go(ply - 1)
+                                }
+                            },
+                        ) { _, d -> dx += d }
+                    },
+            ) {
+                if (exploring) {
+                    EngineLines(shownPos, liveEval) { m ->
+                        Sounds.play(Sounds.eventFor(shownPos, m))
+                        explore = explore + (shownPos.play(m) to m)
+                    }
+                }
+                MoveList(o, ply, spent, Modifier.weight(1f), onPick = { go(it) })
             }
-            // The free space under the moves: swipe left for the next move, right for the one before.
-            Box(
-                Modifier.weight(1f).fillMaxWidth().pointerInput(ply, exploring, explaining) {
-                    var dx = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = { dx = 0f },
-                        onDragEnd = {
-                            val rf = refutation
-                            if (explaining && rf != null) {
-                                // In an explanation: step through its line.
-                                if (dx < -60f && explainStep < rf.moves.size) explainStep++
-                                if (dx > 60f && explainStep > 0) explainStep--
-                            } else if (dx < -60f) {
-                                go(ply + 1)
-                            } else if (dx > 60f) {
-                                // In a side line: one of your moves back first.
-                                if (explore.isNotEmpty()) explore = explore.dropLast(1) else go(ply - 1)
-                            }
-                        },
-                    ) { _, d -> dx += d }
-                },
-            )
-            // Bottom bar.
+            // Bottom bar: Explain, Best and Retry on the left, the big green button, then back and forward.
             Row(
-                Modifier.fillMaxWidth().background(C.bar).padding(horizontal = 8.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().background(C.bar).padding(horizontal = 6.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BarButton("Show", on = arrows, enabled = true) { arrows = !arrows }
-                BarButton(
-                    "Best",
-                    on = showingBest,
-                    enabled =
-                        !exploring && !explaining && mr != null && bestMove != null && mr.label != Label.Best && mr.label != Label.Book,
-                ) {
-                    showBest = !showBest
-                }
-                BarButton("Explain", on = explaining, enabled = canExplain || explaining) {
+                BarIcon("Explain", on = explaining, enabled = canExplain || explaining) {
                     if (explaining) {
                         stopExplain()
                     } else {
+                        stopRetry()
                         explainStep = 0
                         refutation = null
                         explainFor = ply
                     }
                 }
-                BarButton("Share", on = false, enabled = true) {
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, r.game.toPgn())
-                    context.startActivity(Intent.createChooser(send, "Share PGN"))
+                BarIcon(
+                    "Best",
+                    on = showingBest,
+                    enabled =
+                        !exploring &&
+                            !explaining &&
+                            !retrying &&
+                            mr != null &&
+                            bestMove != null &&
+                            mr.label != Label.Best &&
+                            mr.label != Label.Book,
+                ) {
+                    showBest = !showBest
                 }
-                Spacer(Modifier.width(8.dp))
+                BarIcon("Retry", on = retrying, enabled = canRetry || retrying) {
+                    if (retrying) {
+                        stopRetry()
+                    } else {
+                        stopExplain()
+                        showBest = false
+                        retryTries = 0
+                        retryState = RetryState.Waiting
+                        retryFor = ply
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
                 Box(Modifier.weight(1f)) {
                     val rf = ref
                     val label =
                         when {
                             exploring -> "Back to game"
+                            retrying && (retryState == RetryState.Right || retryState == RetryState.Shown) -> "Continue"
+                            retrying -> "Show me"
                             explaining && rf != null && explainStep < rf.moves.size -> "Next step"
                             explaining -> "Got it"
                             ply >= last -> "Done"
-                            else -> "Next"
+                            else -> ""
                         }
-                    GreenButton(label, height = 52.dp) {
-                        if (explaining) {
+                    val arrowIcon: @Composable () -> Unit = { NextArrow() }
+                    GreenButton(
+                        label,
+                        height = 52.dp,
+                        icon = if (label.isEmpty()) arrowIcon else null,
+                    ) {
+                        if (retrying) {
+                            if (retryState == RetryState.Right || retryState == RetryState.Shown) {
+                                stopRetry()
+                            } else {
+                                retryState = RetryState.Shown
+                            }
+                        } else if (explaining) {
                             if (rf != null && explainStep < rf.moves.size) explainStep++ else stopExplain()
                         } else if (exploring) {
                             explore = emptyList()
-                        } else if (ply >=
-                            last
-                        ) {
+                        } else if (ply >= last) {
                             AppModel.screen = Screen.Summary(o.saved.id)
                         } else {
                             val only = if (AppModel.keyMovesMine) o.saved.meWhite else null
@@ -441,92 +539,27 @@ fun ReviewScreen(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MoveStrip(
-    o: Opened,
-    ply: Int,
-    onPick: (Int) -> Unit,
-) {
-    val r = o.review
-    val state = rememberLazyListState()
-    LaunchedEffect(ply) { if (ply >= 0) state.animateScrollToItem(maxOf(0, ply - 2)) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Chevron(left = true) { onPick(ply - 1) }
-        LazyRow(state = state, modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            items(r.moves.size) { i ->
-                val m = r.moves[i]
-                val on = i == ply
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(chipBg(on))
-                        .clickable { onPick(i) }
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Spacer(Modifier.width(2.dp))
+                Box(
+                    Modifier.size(44.dp).clickable {
+                        if (explore.isNotEmpty()) explore = explore.dropLast(1) else go(ply - 1)
+                    },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    if (m.white) Text("${i / 2 + 1}.", style = body(14, color = C.faint))
-                    if (m.white) Spacer(Modifier.width(4.dp))
-                    // Only the moments that matter get a badge: a best move only when it punished a slip.
-                    val punished = i > 0 && r.moves[i - 1].label in BAD
-                    if (m.label in MARKED || (m.label == Label.Best && punished)) {
-                        LabelIcon(m.label, 15.dp)
-                        Spacer(Modifier.width(3.dp))
-                    }
-                    Text(
-                        figurine(m.san, m.white),
-                        style =
-                            body(
-                                15,
-                                FontWeight.Bold,
-                                if (on) {
-                                    C.text
-                                } else if (m.label in MARKED || (m.label == Label.Best && punished)) {
-                                    m.label.colour()
-                                } else {
-                                    C.dim
-                                },
-                            ),
-                    )
+                    ChevronIcon(left = true)
+                }
+                Box(Modifier.size(44.dp).clickable { go(ply + 1) }, contentAlignment = Alignment.Center) {
+                    ChevronIcon(left = false)
                 }
             }
         }
-        Chevron(left = false) { onPick(ply + 1) }
     }
 }
 
+/** A bottom-bar button: just its icon, dimmed when it can't be used, white while it's on. */
 @Composable
-private fun Chevron(
-    left: Boolean,
-    onClick: () -> Unit,
-) {
-    Box(Modifier.size(40.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(14.dp)) {
-            val w = 2.5.dp.toPx()
-            val p =
-                Path().apply {
-                    if (left) {
-                        moveTo(size.width * 0.7f, 0f)
-                        lineTo(size.width * 0.25f, size.height / 2)
-                        lineTo(size.width * 0.7f, size.height)
-                    } else {
-                        moveTo(size.width * 0.3f, 0f)
-                        lineTo(size.width * 0.75f, size.height / 2)
-                        lineTo(size.width * 0.3f, size.height)
-                    }
-                }
-            drawPath(p, C.dim, style = Stroke(w, cap = StrokeCap.Round))
-        }
-    }
-}
-
-@Composable
-private fun BarButton(
-    text: String,
+private fun BarIcon(
+    kind: String,
     on: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -537,60 +570,114 @@ private fun BarButton(
             on -> C.text
             else -> C.dim
         }
-    Column(
+    Box(
         Modifier
-            .width(56.dp)
+            .size(46.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // All three icons share one stroke width, round ends and outline style.
-        Canvas(Modifier.size(24.dp)) {
-            val st = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            val u = size.width / 24f
+            .background(if (on) C.panel2 else Color.Transparent)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { ToolGlyph(kind, col, 26.dp) }
+}
 
-            fun o(
-                x: Float,
-                y: Float,
-            ) = Offset(x * u, y * u)
-            val p = Path()
-            when (text) {
-                "Show" -> {
-                    p.moveTo(5f * u, 19f * u)
-                    p.lineTo(18f * u, 6f * u)
-                    p.moveTo(9.5f * u, 6f * u)
-                    p.lineTo(18f * u, 6f * u)
-                    p.lineTo(18f * u, 14.5f * u)
-                    drawPath(p, col, style = st)
+/** The review's tool icons, all in one outline style: Explain, Best, Retry, Share. */
+@Composable
+private fun ToolGlyph(
+    kind: String,
+    col: Color,
+    size: androidx.compose.ui.unit.Dp,
+) {
+    Canvas(Modifier.size(size)) {
+        val st = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val u = this.size.width / 24f
+
+        fun o(
+            x: Float,
+            y: Float,
+        ) = Offset(x * u, y * u)
+        val p = Path()
+        when (kind) {
+            "Best" -> {
+                // A five-pointed star.
+                for (k in 0 until 10) {
+                    val r = if (k % 2 == 0) 9.5f else 4.2f
+                    val a = Math.toRadians(-90.0 + k * 36.0)
+                    val x = 12f + r * kotlin.math.cos(a).toFloat()
+                    val y = 12.6f + r * kotlin.math.sin(a).toFloat()
+                    if (k == 0) p.moveTo(x * u, y * u) else p.lineTo(x * u, y * u)
                 }
-                "Best" -> {
-                    drawCircle(col, 6.5f * u, o(10.5f, 10.5f), style = st)
-                    drawLine(col, o(15.3f, 15.3f), o(20f, 20f), st.width, StrokeCap.Round)
-                }
-                "Explain" -> {
-                    // A light bulb: round top, narrow neck, two base lines.
-                    p.moveTo(9f * u, 15.5f * u)
-                    p.cubicTo(6.2f * u, 13.6f * u, 5.2f * u, 10.8f * u, 6.4f * u, 8.2f * u)
-                    p.cubicTo(7.6f * u, 5.4f * u, 10f * u, 4f * u, 12f * u, 4f * u)
-                    p.cubicTo(14f * u, 4f * u, 16.4f * u, 5.4f * u, 17.6f * u, 8.2f * u)
-                    p.cubicTo(18.8f * u, 10.8f * u, 17.8f * u, 13.6f * u, 15f * u, 15.5f * u)
-                    p.close()
-                    drawPath(p, col, style = st)
-                    drawLine(col, o(9.5f, 18.5f), o(14.5f, 18.5f), st.width, StrokeCap.Round)
-                    drawLine(col, o(10.5f, 21f), o(13.5f, 21f), st.width, StrokeCap.Round)
-                }
-                else -> {
-                    drawLine(col, o(8.4f, 10.8f), o(15.6f, 7.2f), st.width, StrokeCap.Round)
-                    drawLine(col, o(8.4f, 13.2f), o(15.6f, 16.8f), st.width, StrokeCap.Round)
-                    drawCircle(col, 2.6f * u, o(6f, 12f), style = st)
-                    drawCircle(col, 2.6f * u, o(18f, 6f), style = st)
-                    drawCircle(col, 2.6f * u, o(18f, 18f), style = st)
-                }
+                p.close()
+                drawPath(p, col, style = st)
+            }
+            "Explain" -> {
+                // A light bulb: round top, narrow neck, two base lines.
+                p.moveTo(9f * u, 15.5f * u)
+                p.cubicTo(6.2f * u, 13.6f * u, 5.2f * u, 10.8f * u, 6.4f * u, 8.2f * u)
+                p.cubicTo(7.6f * u, 5.4f * u, 10f * u, 4f * u, 12f * u, 4f * u)
+                p.cubicTo(14f * u, 4f * u, 16.4f * u, 5.4f * u, 17.6f * u, 8.2f * u)
+                p.cubicTo(18.8f * u, 10.8f * u, 17.8f * u, 13.6f * u, 15f * u, 15.5f * u)
+                p.close()
+                drawPath(p, col, style = st)
+                drawLine(col, o(9.5f, 18.5f), o(14.5f, 18.5f), st.width, StrokeCap.Round)
+                drawLine(col, o(10.5f, 21f), o(13.5f, 21f), st.width, StrokeCap.Round)
+            }
+            "Retry" -> {
+                // A circle going back round, arrowhead at the top pointing left.
+                drawArc(
+                    col,
+                    -60f,
+                    300f,
+                    false,
+                    o(4.5f, 4.5f),
+                    androidx.compose.ui.geometry
+                        .Size(15f * u, 15f * u),
+                    style = st,
+                )
+                p.moveTo(8.2f * u, 2.2f * u)
+                p.lineTo(12.6f * u, 4.5f * u)
+                p.lineTo(9.4f * u, 8.2f * u)
+                drawPath(p, col, style = st)
+            }
+            else -> {
+                drawLine(col, o(8.4f, 10.8f), o(15.6f, 7.2f), st.width, StrokeCap.Round)
+                drawLine(col, o(8.4f, 13.2f), o(15.6f, 16.8f), st.width, StrokeCap.Round)
+                drawCircle(col, 2.6f * u, o(6f, 12f), style = st)
+                drawCircle(col, 2.6f * u, o(18f, 6f), style = st)
+                drawCircle(col, 2.6f * u, o(18f, 18f), style = st)
             }
         }
-        Spacer(Modifier.height(3.dp))
-        Text(text, style = body(12, FontWeight.Medium, col))
+    }
+}
+
+/** The green button's arrow. */
+@Composable
+private fun NextArrow() {
+    Canvas(Modifier.size(26.dp)) {
+        val w = 3.2.dp.toPx()
+        val c = Color.White
+        drawLine(c, Offset(size.width * 0.14f, size.height / 2), Offset(size.width * 0.84f, size.height / 2), w, StrokeCap.Round)
+        drawLine(c, Offset(size.width * 0.84f, size.height / 2), Offset(size.width * 0.56f, size.height * 0.2f), w, StrokeCap.Round)
+        drawLine(c, Offset(size.width * 0.84f, size.height / 2), Offset(size.width * 0.56f, size.height * 0.8f), w, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun ChevronIcon(left: Boolean) {
+    Canvas(Modifier.size(16.dp)) {
+        val w = 2.6.dp.toPx()
+        val p =
+            Path().apply {
+                if (left) {
+                    moveTo(size.width * 0.7f, 0f)
+                    lineTo(size.width * 0.25f, size.height / 2)
+                    lineTo(size.width * 0.7f, size.height)
+                } else {
+                    moveTo(size.width * 0.3f, 0f)
+                    lineTo(size.width * 0.75f, size.height / 2)
+                    lineTo(size.width * 0.3f, size.height)
+                }
+            }
+        drawPath(p, C.dim, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 
@@ -626,7 +713,7 @@ private fun BubbleBody(
     }
     val words =
         if (best) {
-            Explain.Words("${mr.bestSan} is best", "This is what the engine would have played.")
+            Explain.Words("Best", "${figurine(mr.bestSan.orEmpty(), mr.white)} was the best move here.")
         } else {
             Explain.move(r, p, mr.white == o.saved.meWhite, spent.getOrNull(p))
         }
@@ -634,9 +721,9 @@ private fun BubbleBody(
         Row(verticalAlignment = Alignment.CenterVertically) {
             LabelIcon(if (best) Label.Best else mr.label, 20.dp)
             Spacer(Modifier.width(6.dp))
-            val shownSan = if (best) mr.bestSan.orEmpty() else mr.san
+            // Like a review card: the verdict up top, the move itself is on the board.
             Text(
-                figurine(shownSan, mr.white) + words.headline.removePrefix(shownSan),
+                if (best) "Best" else mr.label.title,
                 style = body(16, FontWeight.Bold, C.bubbleText),
                 modifier = Modifier.weight(1f),
             )
@@ -694,7 +781,7 @@ private fun SideBubble(
             LabelIcon(mr.label, 20.dp)
             Spacer(Modifier.width(6.dp))
             Text(
-                figurine(mr.san, mr.white) + words.headline.removePrefix(mr.san),
+                mr.label.title,
                 style = body(16, FontWeight.Bold, C.bubbleText),
                 modifier = Modifier.weight(1f),
             )
@@ -720,7 +807,83 @@ private data class BubbleKey(
     val side: Int,
     /** -1 when not explaining, 100 while the engine is still looking, else the step. */
     val explain: Int,
+    /** -1 when not retrying, else the retry's state and number of tries. */
+    val retry: Int = -1,
 )
+
+/** Where a retry stands. */
+private enum class RetryState { Waiting, Wrong, Right, Shown }
+
+/**
+ * Is [m] as good as the engine's choice before move [ply]: the best move itself, or its second
+ * line when that is nearly as good (within 3 % of expected points).
+ */
+private fun goodEnough(
+    o: Opened,
+    ply: Int,
+    m: Move,
+): Boolean {
+    val lines =
+        o.saved.evals
+            .getOrNull(ply)
+            ?.lines
+            .orEmpty()
+    val best = lines.firstOrNull() ?: return false
+    if (m.uci == best.move) return true
+    val second = lines.getOrNull(1) ?: return false
+    if (m.uci != second.move) return false
+    val sg =
+        if (o.review.game
+                .positions()[ply]
+                .white
+        ) {
+            1
+        } else {
+            -1
+        }
+    return Classifier.win(sg * best.score) - Classifier.win(sg * second.score) <= 0.03
+}
+
+/** The coach during a retry. */
+@Composable
+private fun RetryBubble(
+    o: Opened,
+    ply: Int,
+    state: RetryState,
+    tried: Move?,
+    tries: Int,
+) {
+    val mr = o.review.moves[ply]
+    val before = o.review.game.positions()[ply]
+    val best = mr.bestSan.orEmpty()
+    val (label, title, line) =
+        when (state) {
+            RetryState.Waiting -> Triple(null, "Retry", "There was a better move than ${figurine(mr.san, mr.white)}. Can you find it?")
+            RetryState.Wrong ->
+                Triple(
+                    Label.Mistake,
+                    "Not quite",
+                    (tried?.let { figurine(before.san(it), before.white) + " isn't it. " } ?: "") +
+                        if (tries >= 3) "Tap Show me to see it." else "Try again.",
+                )
+            RetryState.Right ->
+                Triple(
+                    Label.Best,
+                    "That's it!",
+                    (tried?.let { figurine(before.san(it), before.white) } ?: figurine(best, mr.white)) + " keeps you on track.",
+                )
+            RetryState.Shown -> Triple(Label.Best, "Best", "${figurine(best, mr.white)} was the move here.")
+        }
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (label != null) LabelIcon(label, 20.dp) else ToolGlyph("Retry", C.bubbleText, 20.dp)
+            Spacer(Modifier.width(6.dp))
+            Text(title, style = body(16, FontWeight.Bold, C.bubbleText))
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(line, style = body(14, color = C.bubbleText))
+    }
+}
 
 /** The coach walking through what punishes a bad move, one step at a time. */
 @Composable
@@ -858,4 +1021,193 @@ private fun count(
     var n = 0
     for (s in 0 until 64) if (p[s] == (if (white) type else -type)) n++
     return n
+}
+
+/**
+ * The game's moves in two columns, like a scoresheet: badges on the moves that matter, the
+ * one on the board highlighted, and (when the game had clocks) a bar for how long each took.
+ */
+@Composable
+private fun MoveList(
+    o: Opened,
+    ply: Int,
+    spent: List<Double?>,
+    modifier: Modifier,
+    onPick: (Int) -> Unit,
+) {
+    val r = o.review
+    // Each row: move number and the plies of White's and Black's move (-1 when there is none).
+    val rows =
+        remember(o) {
+            val out = ArrayList<Triple<Int, Int, Int>>()
+            val first = r.game.positions()[0]
+            var i = 0
+            var num = first.fullmove
+            if (!first.white && r.moves.isNotEmpty()) {
+                out.add(Triple(num, -1, 0))
+                i = 1
+                num++
+            }
+            while (i < r.moves.size) {
+                out.add(Triple(num, i, if (i + 1 < r.moves.size) i + 1 else -1))
+                i += 2
+                num++
+            }
+            out
+        }
+    val showTime = AppModel.showTimeSpent && spent.any { it != null }
+    val longest = remember(spent) { spent.filterNotNull().maxOrNull()?.coerceAtLeast(1.0) ?: 1.0 }
+    val state = rememberLazyListState()
+    LaunchedEffect(ply) {
+        val row = rows.indexOfFirst { it.second == ply || it.third == ply }
+        if (row >= 0) state.animateScrollToItem(maxOf(0, row - 2))
+    }
+    androidx.compose.foundation.lazy.LazyColumn(state = state, modifier = modifier.fillMaxWidth()) {
+        items(rows.size) { k ->
+            val (num, w, b) = rows[k]
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(36.dp)
+                    .background(if (k % 2 == 1) Color(0x14FFFFFF) else Color.Transparent)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("$num.", style = body(14, color = C.faint), modifier = Modifier.width(36.dp))
+                MoveCell(r, w, w == ply, Modifier.weight(1f), onPick)
+                MoveCell(r, b, b == ply, Modifier.weight(1f), onPick)
+                if (showTime) {
+                    Column(Modifier.width(78.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        TimeBar(spent.getOrNull(w), longest, white = true)
+                        TimeBar(if (b >= 0) spent.getOrNull(b) else null, longest, white = false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoveCell(
+    r: com.verisonder.sonderchess.core.Review,
+    i: Int,
+    on: Boolean,
+    modifier: Modifier,
+    onPick: (Int) -> Unit,
+) {
+    Box(modifier) {
+        if (i < 0) return@Box
+        val m = r.moves[i]
+        val punished = i > 0 && r.moves[i - 1].label in BAD
+        val marked = m.label in MARKED || (m.label == Label.Best && punished) || m.label == Label.Book
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(4.dp))
+                .background(chipBg(on))
+                .clickable { onPick(i) }
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (marked) {
+                LabelIcon(m.label, 16.dp)
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(
+                figurine(m.san, m.white),
+                style =
+                    body(
+                        15,
+                        FontWeight.Bold,
+                        if (on) {
+                            C.text
+                        } else if (marked && m.label != Label.Book) {
+                            m.label.colour()
+                        } else {
+                            C.dim
+                        },
+                    ),
+            )
+        }
+    }
+}
+
+/** How long one move took: a bar against the game's longest think, and the time. */
+@Composable
+private fun TimeBar(
+    secs: Double?,
+    longest: Double,
+    white: Boolean,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(36.dp).height(8.dp), contentAlignment = Alignment.CenterStart) {
+            if (secs != null) {
+                val f = (secs / longest).toFloat().coerceIn(0.04f, 1f)
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(f)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(if (white) Color(0xFFDDDDDD) else Color(0xFF8A8783)),
+                )
+            }
+        }
+        Spacer(Modifier.width(4.dp))
+        Text(secs?.let { Clock.spent(it) } ?: "", style = body(10, color = C.faint), maxLines = 1)
+    }
+}
+
+/**
+ * The engine's top lines for the position on the board while you try your own moves: the
+ * score and the first moves of each. Tap one to play its first move.
+ */
+@Composable
+private fun EngineLines(
+    pos: Position,
+    eval: PositionEval?,
+    onPlay: (Move) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
+        val lines = eval?.lines.orEmpty()
+        if (lines.isEmpty()) {
+            Text("Thinking…", style = body(13, color = C.faint), modifier = Modifier.padding(vertical = 6.dp))
+            return@Column
+        }
+        for (l in lines.take(3)) {
+            var p = pos
+            val sans = ArrayList<String>()
+            for (u in l.pv.ifEmpty { listOf(l.move) }.take(6)) {
+                val m = runCatching { Move.fromUci(u) }.getOrNull() ?: break
+                if (!p.legalMoves().contains(m)) break
+                sans.add(figurine(p.san(m), p.white))
+                p = p.play(m)
+            }
+            val first = runCatching { Move.fromUci(l.move) }.getOrNull()?.takeIf { pos.legalMoves().contains(it) }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable(enabled = first != null) { first?.let(onPlay) }
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val whiteAhead = l.score >= 0
+                Box(
+                    Modifier
+                        .width(54.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (whiteAhead) Color(0xFFEEEEEE) else Color(0xFF3A3835))
+                        .padding(vertical = 3.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(evalText(l, null), style = body(12, FontWeight.Bold, if (whiteAhead) C.bubbleText else C.text)) }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    sans.joinToString(" "),
+                    style = body(13, FontWeight.Medium, C.dim),
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
 }

@@ -249,7 +249,7 @@ private fun MoreTab() {
                 "Colour the squares it moved between",
                 AppModel.highlightLast,
             ) { AppModel.useHighlightLast(it) }
-            Toggle("Show best-move arrows", "On when a review opens", AppModel.showArrows) { AppModel.useShowArrows(it) }
+            Toggle("Show best-move arrows", "On the board in Game Review", AppModel.showArrows) { AppModel.useShowArrows(it) }
             Spacer(Modifier.height(14.dp))
             Text("Piece animation", style = body(16, FontWeight.Bold))
             Spacer(Modifier.height(8.dp))

@@ -353,9 +353,9 @@ fun GreenButton(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 icon?.let {
                     it()
-                    Spacer(Modifier.width(10.dp))
+                    if (text.isNotEmpty()) Spacer(Modifier.width(10.dp))
                 }
-                Text(text, style = display(20))
+                if (text.isNotEmpty()) Text(text, style = display(20))
             }
         }
     }

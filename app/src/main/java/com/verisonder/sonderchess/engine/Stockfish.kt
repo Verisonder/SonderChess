@@ -58,6 +58,15 @@ class Stockfish private constructor(
         readUntil("readyok")
     }
 
+    /** Lines Stockfish is set to report (its MultiPV option). */
+    private var multi = 2
+
+    private fun useMulti(n: Int) {
+        if (n == multi) return
+        send("setoption name MultiPV value $n")
+        multi = n
+    }
+
     /** Ends the search in progress early; [analyse] then returns what it has. */
     fun stop() = send("stop")
 
@@ -68,10 +77,13 @@ class Stockfish private constructor(
     fun analyse(
         fen: String,
         depth: Int,
+        /** How many lines to look at (2 for reviews, 3 when you explore your own moves). */
+        lines: Int = 2,
         onUpdate: ((PositionEval) -> Unit)? = null,
     ): PositionEval {
         val whiteToMove = fen.split(' ').getOrNull(1) != "b"
-        val lines = arrayOfNulls<EngineLine>(2)
+        useMulti(lines)
+        val found = arrayOfNulls<EngineLine>(lines)
         var reached = 0
         send("position fen $fen")
         send("go depth $depth")
@@ -80,23 +92,23 @@ class Stockfish private constructor(
             val t = line.split(' ')
             val d = t.valueAfter("depth")?.toIntOrNull() ?: return@readUntil
             val pv = (t.valueAfter("multipv")?.toIntOrNull() ?: 1) - 1
-            if (pv !in 0..1) return@readUntil
+            if (pv !in 0 until lines) return@readUntil
             val si = t.indexOf("score")
             if (si < 0 || si + 2 >= t.size) return@readUntil
             val move = t.valueAfter("pv") ?: return@readUntil
             val v = t[si + 2].toIntOrNull() ?: return@readUntil
             val sign = if (whiteToMove) 1 else -1
             val line = t.subList(t.indexOf("pv") + 1, t.size).filter { it.length in 4..5 }
-            lines[pv] =
+            found[pv] =
                 if (t[si + 1] == "mate") {
                     EngineLine(move, mate = v * sign, pv = line)
                 } else {
                     EngineLine(move, cp = v * sign, pv = line)
                 }
             reached = maxOf(reached, d)
-            onUpdate?.invoke(PositionEval(lines.filterNotNull(), reached))
+            onUpdate?.invoke(PositionEval(found.filterNotNull(), reached))
         }
-        return PositionEval(lines.filterNotNull(), reached)
+        return PositionEval(found.filterNotNull(), reached)
     }
 
     /**
@@ -109,7 +121,7 @@ class Stockfish private constructor(
         elo: Int?,
         movetimeMs: Int,
     ): String? {
-        send("setoption name MultiPV value 1")
+        useMulti(1)
         send("setoption name Skill Level value $skill")
         if (elo != null) {
             send("setoption name UCI_LimitStrength value true")
