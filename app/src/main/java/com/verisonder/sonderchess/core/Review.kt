@@ -156,10 +156,43 @@ data class Review(
         return Phase.entries.associateWith { acc[it]?.average() }
     }
 
+    /**
+     * The moments worth going back to for one side, in game order: its finest move, the turning
+     * point of the game, its biggest mistake and a chance it missed. Each at most once.
+     */
+    fun highlights(white: Boolean): List<Highlight> {
+        val out = ArrayList<Highlight>()
+        val mine = moves.filter { it.white == white }
+        listOf(Label.Brilliant, Label.Great, Label.Tricky)
+            .firstNotNullOfOrNull { l -> mine.firstOrNull { it.label == l } }
+            ?.let { out.add(Highlight(it.ply, "Your best moment", it.label)) }
+        // Where the game swung most, seen from this side.
+        val swing =
+            moves.maxByOrNull { m ->
+                val before = if (m.white == white) m.winBefore else 1.0 - m.winBefore
+                val after = if (m.white == white) m.winAfter else 1.0 - m.winAfter
+                Math.abs(after - before)
+            }
+        if (swing != null && swing.loss >= 0.10) out.add(Highlight(swing.ply, "The turning point", swing.label))
+        mine
+            .filter { it.loss >= 0.10 }
+            .maxByOrNull { it.loss }
+            ?.let { out.add(Highlight(it.ply, "Your biggest slip", it.label)) }
+        mine.firstOrNull { it.label == Label.Miss }?.let { out.add(Highlight(it.ply, "A chance you missed", it.label)) }
+        return out.distinctBy { it.ply }.sortedBy { it.ply }
+    }
+
     companion object {
         fun ratingFor(accuracy: Double): Int = (1450.0 + (accuracy - 78.3) * 96.0).toInt().coerceIn(100, 3200) / 50 * 50
     }
 }
+
+/** One moment worth going back to: the move ([ply]), what it was, and its label. */
+data class Highlight(
+    val ply: Int,
+    val title: String,
+    val label: Label,
+)
 
 /** The parts of a game the summary rates separately. */
 enum class Phase(

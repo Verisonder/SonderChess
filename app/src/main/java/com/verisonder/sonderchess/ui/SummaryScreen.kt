@@ -140,6 +140,7 @@ fun SummaryScreen(o: Opened) {
                 Spacer(Modifier.width(28.dp))
                 CountedScore(r.rating(false).toDouble(), false, Modifier.weight(1f), decimals = false, animate = fresh)
             }
+            Highlights(o)
             Spacer(Modifier.height(16.dp))
             PhaseRatings(o, fresh)
             r.opening?.let {
@@ -266,6 +267,42 @@ private fun PhaseRatings(
                     )
                 }
             }
+        }
+    }
+}
+
+/** The moments worth going back to; tap one to open the review right there. */
+@Composable
+private fun Highlights(o: Opened) {
+    val r = o.review
+    val list = remember(o) { r.highlights(o.saved.meWhite) }
+    if (list.isEmpty()) return
+    Spacer(Modifier.height(16.dp))
+    Text("Highlights", style = display(17), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+    Spacer(Modifier.height(6.dp))
+    for ((i, h) in list.withIndex()) {
+        val m = r.moves[h.ply]
+        val num = r.game.positions()[h.ply].fullmove
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { AppModel.screen = Screen.Board(o.saved.id, h.ply) }
+                .appear(i, listOf("highlight", o.saved.id, i))
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LabelIcon(h.label, 24.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(h.title, style = body(15, FontWeight.Bold))
+                Text(
+                    "$num${if (m.white) "." else "..."} ${figurine(m.san, m.white)} · ${h.label.title}",
+                    style = body(13, color = C.faint),
+                )
+            }
+            Text("›", style = body(22, FontWeight.Bold, C.faint))
         }
     }
 }
