@@ -12,6 +12,9 @@ data class Game(
     val black: String get() = headers["Black"] ?: "Black"
     val result: String get() = headers["Result"] ?: "*"
 
+    /** A player's rating when the game carries one. */
+    fun elo(ofWhite: Boolean): Int? = headers[if (ofWhite) "WhiteElo" else "BlackElo"]?.toIntOrNull()?.takeIf { it > 0 }
+
     /** Every position, from the start to after the last move (moves.size + 1 entries). */
     fun positions(): List<Position> {
         val out = ArrayList<Position>(moves.size + 1)

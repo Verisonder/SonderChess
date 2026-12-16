@@ -115,6 +115,8 @@ object ChessCom {
         val black = player("black")
         headers["White"] = white.name
         headers["Black"] = black.name
+        white.rating?.let { headers["WhiteElo"] = it.toString() }
+        black.rating?.let { headers["BlackElo"] = it.toString() }
         if (!headers.containsKey("Result")) headers["Result"] = "*"
         // Clock left after each move, in tenths of a second ("5990,5976,…"), when the game has one.
         val stamps =

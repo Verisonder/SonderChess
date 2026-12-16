@@ -254,10 +254,10 @@ private fun PhaseRatings(
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                 if (acc != null) {
-                    val shown = remember { Animatable(if (fresh) 0f else Review.ratingFor(acc).toFloat()) }
+                    val shown = remember { Animatable(if (fresh) 0f else Review.ratingFor(acc, o.review.game.elo(me)).toFloat()) }
                     LaunchedEffect(acc) {
                         shown.animateTo(
-                            Review.ratingFor(acc).toFloat(),
+                            Review.ratingFor(acc, o.review.game.elo(me)).toFloat(),
                             tween(800, delayMillis = 200 + i * 80, easing = FastOutSlowInEasing),
                         )
                     }

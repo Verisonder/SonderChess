@@ -125,8 +125,8 @@ data class Review(
         label: Label,
     ) = moves.count { it.white == white && it.label == label }
 
-    /** A rough game rating from accuracy (shown as an estimate). */
-    fun rating(white: Boolean): Int = ratingFor(if (white) accuracyWhite else accuracyBlack)
+    /** A rough game rating from accuracy and the player's own rating (shown as an estimate). */
+    fun rating(white: Boolean): Int = ratingFor(if (white) accuracyWhite else accuracyBlack, game.elo(white))
 
     /**
      * How one side did in each part of the game: average accuracy of its moves there, null
@@ -183,8 +183,26 @@ data class Review(
     }
 
     companion object {
-        /** Fitted on the same games' Game Ratings (players around 300–650). */
-        fun ratingFor(accuracy: Double): Int = (28.5 * accuracy - 1270.0).toInt().coerceIn(100, 3200) / 50 * 50
+        /**
+         * Game Rating from accuracy and, when known, the player's rating: fitted on Chess.com's
+         * Game Ratings for players from about 250 to 2700.
+         */
+        fun ratingFor(
+            accuracy: Double,
+            elo: Int? = null,
+        ): Int {
+            val r =
+                if (elo == null) {
+                    28.5 * accuracy - 1270.0
+                } else {
+                    34.6 * accuracy + 0.687 * elo.coerceIn(100, 3200) - 2120.0
+                }
+            return Math
+                .round(r / 50.0)
+                .toInt()
+                .times(50)
+                .coerceIn(100, 3200)
+        }
     }
 }
 
@@ -239,7 +257,25 @@ object Classifier {
 
     fun win(cp: Int): Double = 1.0 / (1.0 + exp(-K * cp.coerceIn(-2000, 2000)))
 
-    fun moveAccuracy(loss: Double): Double = (103.1668 * exp(-A * loss * 100.0) - 3.1669).coerceIn(0.0, 100.0)
+    /**
+     * Expected points for a player of rating [elo]: stronger players turn an edge into a win
+     * more often, so the same evaluation is worth more to them.
+     */
+    fun win(
+        cp: Int,
+        elo: Int?,
+    ): Double = 1.0 / (1.0 + exp(-K * (1 + 0.25 * (eloOf(elo) - 600) / 1000.0) * cp.coerceIn(-2000, 2000)))
+
+    private fun eloOf(elo: Int?) = (elo ?: 600).coerceIn(100, 3000)
+
+    /** Accuracy of one move; stronger players are held to a gentler curve, as on Chess.com. */
+    fun moveAccuracy(
+        loss: Double,
+        elo: Int? = null,
+    ): Double {
+        val a = A * (1 - 0.2 * (eloOf(elo) - 600) / 1000.0)
+        return (103.1668 * exp(-a * loss * 100.0) - 3.1669).coerceIn(0.0, 100.0)
+    }
 
     /** White-side score of a position, including finished ones. */
     private fun scoreOf(
@@ -270,14 +306,17 @@ object Classifier {
             val m = game.moves[i]
             val me = before.white
             val sg = if (me) 1 else -1
-            val wb = win(sg * scores[i].score)
-            val wa = win(sg * scores[i + 1].score)
+            val elo = game.elo(me)
+            val wb = win(sg * scores[i].score, elo)
+            val wa = win(sg * scores[i + 1].score, elo)
             val loss = (wb - wa).coerceAtLeast(0.0)
+            // Accuracy is measured on the plain curve, then scaled for the player's rating.
+            val plainLoss = (win(sg * scores[i].score) - win(sg * scores[i + 1].score)).coerceAtLeast(0.0)
             val lines = evals[i].lines
             val bestUci = lines.firstOrNull()?.move
             val bestMove = bestUci?.let { runCatching { Move.fromUci(it) }.getOrNull() }
             val bestSan = bestMove?.let { bm -> if (before.legalMoves().contains(bm)) before.san(bm) else null }
-            val second = lines.getOrNull(1)?.let { win(sg * it.score) }
+            val second = lines.getOrNull(1)?.let { win(sg * it.score, elo) }
 
             val bookHit = if (inBook) book.lookup(after) else null
             if (bookHit != null) opening = bookHit else inBook = false
@@ -297,7 +336,7 @@ object Classifier {
                     loss <= 0.03 -> Label.Excellent
                     loss <= 0.05 -> Label.Good
                     loss <= 0.10 -> Label.Inaccuracy
-                    loss <= 0.15 -> Label.Mistake
+                    loss <= 0.15 + 0.04 * (eloOf(elo) - 600) / 1000.0 -> Label.Mistake
                     else -> Label.Blunder
                 }
             if (label != Label.Book) {
@@ -336,7 +375,7 @@ object Classifier {
                     loss = loss,
                     winBefore = wb,
                     winAfter = wa,
-                    accuracy = moveAccuracy(loss),
+                    accuracy = moveAccuracy(plainLoss, elo),
                     sacrificed = if (label == Label.Brilliant) hangAfter else 0,
                     opening = bookHit?.second,
                 ),

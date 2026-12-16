@@ -86,7 +86,7 @@ fun StatsScreen(openFirst: String? = null) {
         value =
             reviewed.sortedBy { it.savedAt }.map { g ->
                 val r = AppModel.reviewOf(g)
-                GameScore(if (g.meWhite) r.accuracyWhite else r.accuracyBlack, r.phases(g.meWhite))
+                GameScore(if (g.meWhite) r.accuracyWhite else r.accuracyBlack, r.phases(g.meWhite), r.game.elo(g.meWhite))
             }
     }
     Column(Modifier.fillMaxSize()) {
@@ -218,9 +218,16 @@ fun StatsScreen(openFirst: String? = null) {
                         for (ph in Phase.entries) {
                             val all = scores.mapNotNull { it.phases[ph] }
                             if (all.isEmpty()) continue
-                            val rating = Review.ratingFor(all.average())
+                            val elo =
+                                scores
+                                    .mapNotNull { it.elo }
+                                    .takeLast(10)
+                                    .takeIf { it.isNotEmpty() }
+                                    ?.average()
+                                    ?.toInt()
+                            val rating = Review.ratingFor(all.average(), elo)
                             val recent = all.takeLast(5)
-                            val change = if (all.size >= 6) Review.ratingFor(recent.average()) - rating else null
+                            val change = if (all.size >= 6) Review.ratingFor(recent.average(), elo) - rating else null
                             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(ph.title, style = body(15, FontWeight.Medium), modifier = Modifier.weight(1f))
                                 Text(rating.toString(), style = body(15, FontWeight.Bold, C.text))
@@ -413,4 +420,5 @@ private fun RecordBar(
 private data class GameScore(
     val accuracy: Double,
     val phases: Map<Phase, Double?>,
+    val elo: Int?,
 )
