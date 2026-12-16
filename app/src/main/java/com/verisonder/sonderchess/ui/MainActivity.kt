@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -20,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 
@@ -38,6 +40,15 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize().background(C.bg).safeDrawingPadding()) {
                     CrashLog.Report(this@MainActivity)
                     val s = AppModel.screen
+                    // Keep the screen awake while a game is analysed or reviewed.
+                    val awake = s is Screen.Loading || s is Screen.Analysing || s is Screen.Summary || s is Screen.Board
+                    LaunchedEffect(awake) {
+                        if (awake) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
+                    }
                     BackHandler(enabled = s != Screen.Home) {
                         AppModel.screen =
                             when (s) {

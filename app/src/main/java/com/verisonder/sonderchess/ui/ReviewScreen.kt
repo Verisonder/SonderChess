@@ -79,7 +79,7 @@ fun ReviewScreen(
     val r = o.review
     val positions = remember(o) { r.game.positions() }
     val spent = remember(o) { r.game.spent() }
-    var ply by rememberSaveable(o.saved.id) { mutableStateOf(startPly) }
+    var ply by rememberSaveable(o.saved.id, startPly) { mutableStateOf(startPly) }
     var showBest by remember { mutableStateOf(false) }
     val arrows = AppModel.showArrows
     var flipped by rememberSaveable(o.saved.id) { mutableStateOf(!o.saved.meWhite) }

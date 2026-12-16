@@ -94,14 +94,27 @@ fun SummaryScreen(o: Opened) {
                 }
             Column(Modifier.animateContentSize(tween(260))) {
                 for ((i, l) in shown.withIndex()) {
+                    // Tapping a count opens that player's first move with this label; tapping the
+                    // row opens yours (or the opponent's when you have none).
+                    fun first(white: Boolean) = r.moves.firstOrNull { it.white == white && it.label == l }?.ply
+                    val mine = first(me) ?: first(!me)
                     Row(
-                        Modifier.fillMaxWidth().height(36.dp).appear(i, listOf("summary", o.saved.id, l.ordinal)),
+                        Modifier
+                            .fillMaxWidth()
+                            .height(36.dp)
+                            .appear(i, listOf("summary", o.saved.id, l.ordinal))
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = mine != null) { mine?.let { AppModel.screen = Screen.Board(o.saved.id, it) } },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RowTitle(l.title)
-                        Count(r.count(true, l), l, Modifier.weight(1f), fresh)
+                        Count(r.count(true, l), l, Modifier.weight(1f), fresh) {
+                            first(true)?.let { AppModel.screen = Screen.Board(o.saved.id, it) }
+                        }
                         Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) { LabelIcon(l, 22.dp) }
-                        Count(r.count(false, l), l, Modifier.weight(1f), fresh)
+                        Count(r.count(false, l), l, Modifier.weight(1f), fresh) {
+                            first(false)?.let { AppModel.screen = Screen.Board(o.saved.id, it) }
+                        }
                     }
                 }
             }
@@ -207,6 +220,7 @@ private fun Count(
     l: Label,
     modifier: Modifier,
     animate: Boolean,
+    onClick: () -> Unit,
 ) {
     val shown = remember { Animatable(if (animate) 0f else n.toFloat()) }
     LaunchedEffect(
@@ -216,7 +230,7 @@ private fun Count(
     Text(
         v.toString(),
         style = body(17, FontWeight.Bold, if (n == 0) Color(0xFF6E6C69) else l.colour()),
-        modifier = modifier,
+        modifier = modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = n > 0, onClick = onClick).padding(vertical = 4.dp),
         textAlign = TextAlign.Center,
     )
 }
