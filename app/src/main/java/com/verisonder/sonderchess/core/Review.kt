@@ -183,7 +183,8 @@ data class Review(
     }
 
     companion object {
-        fun ratingFor(accuracy: Double): Int = (1450.0 + (accuracy - 78.3) * 96.0).toInt().coerceIn(100, 3200) / 50 * 50
+        /** Fitted on the same games' Game Ratings (players around 300–650). */
+        fun ratingFor(accuracy: Double): Int = (28.5 * accuracy - 1270.0).toInt().coerceIn(100, 3200) / 50 * 50
     }
 }
 
@@ -225,15 +226,16 @@ class OpeningBook(
 }
 
 /**
- * Turns engine evaluations into labels and accuracy. The curve and thresholds were tuned on
- * real games against Chess.com's own review, so the numbers land close to what players expect.
+ * Turns engine evaluations into labels and accuracy. The curve, thresholds and the Great and
+ * Miss rules were tuned move by move on 16 real games against Chess.com's own review (about
+ * 1,100 moves), so the numbers land close to what players expect.
  */
 object Classifier {
     /** Logistic slope: centipawns → expected points. */
-    const val K = 0.0025
+    const val K = 0.0035
 
     /** Per-move accuracy steepness (per percentage point of expected points lost). */
-    const val A = 0.24
+    const val A = 0.16
 
     fun win(cp: Int): Double = 1.0 / (1.0 + exp(-K * cp.coerceIn(-2000, 2000)))
 
@@ -287,20 +289,19 @@ object Classifier {
             val hangBefore = before.passTurn().hanging(me)
             val hangPrev = if (i >= 1) ps[i - 1].hanging(me) else 0
             val sac = hangAfter > took && hangAfter >= 2 && (hangAfter > hangBefore || hangAfter > hangPrev)
-            val matBefore = before.material(me) - before.material(!me)
 
             var label =
                 when {
                     bookHit != null -> Label.Book
                     m.uci == bestUci || after.isCheckmate() -> Label.Best
-                    loss <= 0.02 -> Label.Excellent
+                    loss <= 0.03 -> Label.Excellent
                     loss <= 0.05 -> Label.Good
                     loss <= 0.10 -> Label.Inaccuracy
-                    loss <= 0.20 -> Label.Mistake
+                    loss <= 0.15 -> Label.Mistake
                     else -> Label.Blunder
                 }
             if (label != Label.Book) {
-                if (loss <= 0.05 && sac && wa >= 0.5 && wb < 0.90) {
+                if (loss <= 0.08 && sac && wa >= 0.5 && wb < 0.95) {
                     label = Label.Brilliant
                 } else if (loss <= 0.05 &&
                     sac &&
@@ -311,18 +312,17 @@ object Classifier {
                     // Not a brilliant sacrifice (already winning, or not enough in it), but the bait is real.
                     label = Label.Tricky
                 } else if (label == Label.Best &&
+                    i >= 1 &&
+                    out.last().loss >= 0.10 &&
                     second != null &&
-                    wb - second >= 0.10 &&
-                    wb < 0.90 &&
-                    wa > 0.4 &&
-                    !(before.isCapture(m) && matBefore < 0)
+                    wb - second >= 0.03
                 ) {
+                    // The opponent just slipped and this is the move that punishes it (the
+                    // others don't, or not as well).
                     label = Label.Great
-                } else if (loss >= 0.10 && i >= 1) {
-                    // The opponent just handed over a chance and this move gave it back.
-                    val prev = out.last()
-                    val winBeforeGift = 1.0 - prev.winBefore
-                    if (prev.loss >= 0.10 && Math.abs(wa - winBeforeGift) <= 0.05) label = Label.Miss
+                } else if (loss >= 0.09 && i >= 1 && out.last().loss >= 0.10 && wb >= 0.5) {
+                    // The opponent just slipped, you had the upper hand, and this move let it go.
+                    label = Label.Miss
                 }
             }
             out.add(
