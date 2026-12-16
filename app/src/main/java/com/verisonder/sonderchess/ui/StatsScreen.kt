@@ -50,6 +50,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.verisonder.sonderchess.core.Label
+import com.verisonder.sonderchess.core.Phase
+import com.verisonder.sonderchess.core.Review
 import com.verisonder.sonderchess.data.ArchiveGame
 import com.verisonder.sonderchess.data.ChessComApi
 
@@ -79,6 +81,14 @@ fun StatsScreen(openFirst: String? = null) {
         value = reviewed.map { it to AppModel.reviewOf(it).count(it.meWhite, Label.Brilliant) }
     }
     val brilliant = brilliantGames?.sumOf { it.second }
+    // How your reviewed games went, oldest first: accuracy and the four part-of-the-game ratings.
+    val progress by produceState<List<GameScore>?>(null, AppModel.history, period) {
+        value =
+            reviewed.sortedBy { it.savedAt }.map { g ->
+                val r = AppModel.reviewOf(g)
+                GameScore(if (g.meWhite) r.accuracyWhite else r.accuracyBlack, r.phases(g.meWhite))
+            }
+    }
     Column(Modifier.fillMaxSize()) {
         TopBar("Stats", onBack = { AppModel.screen = Screen.Home })
         LazyColumn(Modifier.fillMaxSize()) {
@@ -183,6 +193,52 @@ fun StatsScreen(openFirst: String? = null) {
                             }
                         }
                         Spacer(Modifier.height(8.dp))
+                    }
+                }
+            }
+            item(key = "progress") {
+                val scores = progress.orEmpty()
+                val avg = scores.takeIf { it.isNotEmpty() }?.map { it.accuracy }?.average()
+                StatRowIcon(
+                    { LabelIcon(Label.Best, 26.dp) },
+                    "Review Accuracy",
+                    when {
+                        progress == null -> "…"
+                        avg == null -> "–"
+                        else -> "%.1f".format(java.util.Locale.US, avg)
+                    },
+                    null,
+                    open == "progress",
+                ) { open = if (open == "progress") null else "progress" }
+                AnimatedVisibility(open == "progress", enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        RatingChart(scores.map { Math.round(it.accuracy).toInt() })
+                        Spacer(Modifier.height(12.dp))
+                        // Each part of the game: your rating over these games, and how the last few compare.
+                        for (ph in Phase.entries) {
+                            val all = scores.mapNotNull { it.phases[ph] }
+                            if (all.isEmpty()) continue
+                            val rating = Review.ratingFor(all.average())
+                            val recent = all.takeLast(5)
+                            val change = if (all.size >= 6) Review.ratingFor(recent.average()) - rating else null
+                            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(ph.title, style = body(15, FontWeight.Medium), modifier = Modifier.weight(1f))
+                                Text(rating.toString(), style = body(15, FontWeight.Bold, C.text))
+                                if (change != null && change != 0) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        (if (change > 0) "▲ " else "▼ ") + Math.abs(change),
+                                        style = body(13, FontWeight.Bold, if (change > 0) C.green else Color(0xFFE06A5A)),
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            "From the ${scores.size} game" + (if (scores.size == 1) "" else "s") +
+                                " you reviewed in SonderChess. The arrows compare your last 5 games with the rest.",
+                            style = body(12, color = C.faint),
+                            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+                        )
                     }
                 }
             }
@@ -352,3 +408,9 @@ private fun RecordBar(
     Spacer(Modifier.height(6.dp))
     Text("$w won · $l lost · $d drawn", style = body(13, color = C.dim))
 }
+
+/** One reviewed game, for the progress view: your accuracy and your accuracy in each part of the game. */
+private data class GameScore(
+    val accuracy: Double,
+    val phases: Map<Phase, Double?>,
+)
